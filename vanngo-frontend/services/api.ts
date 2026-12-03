@@ -1,6 +1,5 @@
 import axios from 'axios';
 
-// Remplace par l'IP locale de ta machine hébergeant Docker/Node.js
 const API_URL = 'http://192.168.1.45:3309/api';
 
 export const api = axios.create({
@@ -35,9 +34,24 @@ export const reservationsService = {
 
 export const historiqueService = {
     getByUser: (id: number) => api.get(`/historique/utilisateur/${id}`),
+    creer: (data: { reservation_id_reservation: number; distance_km: number }) =>
+        api.post('/historique', data),
+};
+
+// À ajouter dans services/api.ts
+export const utilisateurService = {
+    update: (id: number, data: { nom: string; prenom: string; type_profil: 'conducteur' | 'passager' }) =>
+        api.put(`/utilisateurs/${id}`, data),
 };
 
 export const vehiculesService = {
     getByUser: (id: number) => api.get(`/vehicules/utilisateur/${id}`),
-    ajouter: (data: any) => api.post('/vehicules', data),
+    ajouter: (data: {
+        utilisateur_id: number;
+        marque: string;
+        modele: string;
+        motorisation: 'essence' | 'diesel' | 'hybride' | 'electrique';
+        consommation: number;
+    }) => api.post('/vehicules', data),
+    modifier: (idVehicule: number, data: any) => api.put(`/vehicules/${idVehicule}`, data),
 };

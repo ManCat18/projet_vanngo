@@ -8,7 +8,15 @@ import {
     ScrollView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Mail, Lock, Car, UserCheck, ArrowRight } from 'lucide-react-native';
+import {
+    Mail,
+    Lock,
+    Eye,
+    EyeOff,
+    Car,
+    UserCheck,
+    ArrowRight,
+} from 'lucide-react-native';
 import { authService } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { Logo } from '../../components/Logo';
@@ -21,6 +29,7 @@ export default function LoginScreen() {
     const [prenom, setPrenom] = useState('');
     const [email, setEmail] = useState('');
     const [mdp, setMdp] = useState('');
+    const [showPassword, setShowPassword] = useState(false);
     const { signIn } = useAuth();
 
     const handleSubmit = async () => {
@@ -60,12 +69,11 @@ export default function LoginScreen() {
                 contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', padding: 24 }}
                 keyboardShouldPersistTaps="handled"
             >
-                {/* Logotype officiel avec zone de protection (marge autour du logo) */}
+                {/* Logotype officiel */}
                 <View className="mb-7 py-2">
                     <Logo variant="light" size="lg" />
                 </View>
 
-                {/* Micro-label & Titre H1 (Hero) */}
                 <Text className="text-[11px] font-bold uppercase tracking-wider text-[#15803D] mb-1.5">
                     VOTRE CAMPUS, PLUS PROCHE
                 </Text>
@@ -76,7 +84,7 @@ export default function LoginScreen() {
                     Crée ton compte et rends chaque trajet vers l'UBS Tohannic plus utile.
                 </Text>
 
-                {/* Carte conteneur du formulaire */}
+                {/* Conteneur formulaire */}
                 <View className="bg-white border border-[#E2E8F0] rounded-2xl p-5 shadow-sm">
                     {/* Switch Connexion / Créer un compte */}
                     <View className="flex-row bg-[#F8FAFC] border border-[#E2E8F0] p-1 rounded-xl mb-5">
@@ -172,7 +180,7 @@ export default function LoginScreen() {
                         </>
                     )}
 
-                    {/* Champ Email Universitaire */}
+                    {/* Email Universitaire */}
                     <Text className="text-xs font-bold text-[#0F172A] mb-1.5">
                         Adresse e-mail universitaire
                     </Text>
@@ -189,23 +197,32 @@ export default function LoginScreen() {
                         />
                     </View>
 
-                    {/* Champ Mot de passe */}
+                    {/* Mot de passe + bouton Afficher/Masquer */}
                     <Text className="text-xs font-bold text-[#0F172A] mb-1.5">
                         Mot de passe
                     </Text>
                     <View className="flex-row items-center bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3.5 py-3 mb-6 gap-2.5">
                         <Lock color="#64748B" size={18} strokeWidth={2} />
                         <TextInput
-                            placeholder="Saisis ton mot de passe"
+                            placeholder="Saisissez votre mot de passe"
                             placeholderTextColor="#94A3B8"
                             value={mdp}
                             onChangeText={setMdp}
-                            secureTextEntry
+                            secureTextEntry={!showPassword}
                             className="flex-1 text-[15px] text-[#0F172A] p-0"
                         />
+                        <TouchableOpacity
+                            onPress={() => setShowPassword(!showPassword)}
+                            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                        >
+                            {showPassword ? (
+                                <EyeOff color="#64748B" size={18} strokeWidth={2} />
+                            ) : (
+                                <Eye color="#64748B" size={18} strokeWidth={2} />
+                            )}
+                        </TouchableOpacity>
                     </View>
 
-                    {/* Bouton Bleu Nuit (#0F172A) conforme à la charte */}
                     <TouchableOpacity
                         onPress={handleSubmit}
                         activeOpacity={0.85}
