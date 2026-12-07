@@ -15,7 +15,7 @@ const reservationsRoutes = require('./routes/reservations');
 const historiqueRoutes = require('./routes/historique');
 
 const app = express();
-const PORT = process.env.PORT || 3000;
+const PORT = process.env.PORT || 3309;
 
 app.use(cors());
 app.use(express.json());
@@ -52,10 +52,10 @@ app.get('/', (req, res) => {
  * @param {number} PORT - Le port sur lequel le serveur écoute
  * @throws {Error} - Erreur interne du serveur
  * @example
- * // Démarrer le serveur sur le port 3000
+ * // Démarrer le serveur sur le port 3309
  * node server.js
  * Response: Serveur démarré sur le port 3000
  */
-app.listen(PORT, () => {
+app.listen(PORT, '0.0.0.0', () => {
     console.log(`Serveur démarré sur le port ${PORT}`);
 });
