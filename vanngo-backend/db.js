@@ -12,17 +12,20 @@ const envFile = isTestEnvironment ? '.env.test' : '.env';
 require('dotenv').config({ path: path.resolve(__dirname, envFile), override: true });
 
 /**
- * @description Création de la connexion à la base de données
+ * @description Création de la connexion à la base de données sur le cloud
  * @param {Object} options - Les options de connexion
  * @returns {Object} - La connexion à la base de données
  * @throws {Error} - Erreur de connexion à la base de données
  */
-const connection = mysql.createConnection({
+const connection = mysql.createPool({
     host: process.env.DB_HOST || '127.0.0.1',
     user: process.env.DB_USER || 'root',
     password: process.env.DB_PASSWORD || 'secret',
     database: process.env.DB_NAME || 'vanngo_db',
-    port: process.env.DB_PORT || 3309
+    port: process.env.DB_PORT || 3309,
+    connectionLimit: 4, // Respecte la limite des 5 connexions max du plan gratuit Clever Cloud
+    waitForConnections: true,
+    queueLimit: 0
 });
 
 /**
@@ -30,7 +33,7 @@ const connection = mysql.createConnection({
  * @param {Object} err - L'erreur de connexion
  * @throws {Error} - Erreur de connexion à la base de données
  */
-connection.connect((err) => {
+connection.getConnection((err, conn) => {
     if (err) {
         console.error('Erreur de connexion à la base de données MySQL :', err);
         return;
