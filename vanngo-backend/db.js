@@ -9,7 +9,7 @@ const path = require('path');
 const isTestEnvironment = process.env.NODE_ENV === 'test';
 const envFile = isTestEnvironment ? '.env.test' : '.env';
 
-require('dotenv').config({ path: path.resolve(__dirname, envFile), override: true });
+require('dotenv').config({ path: path.resolve(__dirname, envFile), override: false });
 
 /**
  * @description Création de la connexion à la base de données sur le cloud
