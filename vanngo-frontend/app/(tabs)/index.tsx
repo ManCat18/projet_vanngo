@@ -84,7 +84,9 @@ export default function AccueilScreen() {
     <SafeAreaView className="flex-1 bg-[#F8FAFC]">
       <FlatList
         data={offres}
-        keyExtractor={(item) => item.id_offre.toString()}
+        keyExtractor={(item, index) =>
+          item?.id_offre != null ? String(item.id_offre) : `offre-${index}`
+        }
         contentContainerStyle={{ padding: 20, paddingBottom: 40 }}
         refreshControl={
           <RefreshControl
@@ -142,8 +144,8 @@ export default function AccueilScreen() {
             </View>
           </View>
         }
-        renderItem={({ item }) => (
-          <OffreCard offre={item} onReserver={handleReserver} />
+        renderItem={({ item, index }) => (
+          <OffreCard offre={item} onReserver={handleReserver} key={item.id_offre?.toString() || `offre-${index}`} />
         )}
         ListEmptyComponent={
           <View className="bg-white border border-[#E2E8F0] rounded-2xl p-6 items-center mt-2">

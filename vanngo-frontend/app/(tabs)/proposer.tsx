@@ -62,6 +62,8 @@ export default function ProposerScreen() {
         chargerVehicules();
     }, [chargerVehicules]);
 
+    const listeVehicules = Array.isArray(vehicules) ? vehicules : [];
+
     const handlePublier = async () => {
         if (!user) return;
         if (!depart.trim() || !arrivee.trim()) {
@@ -138,11 +140,11 @@ export default function ProposerScreen() {
                         showsHorizontalScrollIndicator={false}
                         className="mb-5"
                     >
-                        {vehicules.map((v) => {
+                        {listeVehicules.map((v, index) => {
                             const isSelected = selectedVehiculeId === v.id_vehicules;
                             return (
                                 <TouchableOpacity
-                                    key={v.id_vehicules}
+                                    key={v?.id_vehicules != null ? String(v.id_vehicules) : `vehicule-${index}`}
                                     onPress={() => setSelectedVehiculeId(v.id_vehicules)}
                                     className={`mr-3 px-4 py-3 rounded-2xl border flex-row items-center gap-2.5 ${isSelected
                                             ? 'bg-[#DCFCE7] border-[#15803D]'

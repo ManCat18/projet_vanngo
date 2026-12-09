@@ -1,10 +1,14 @@
 import axios from 'axios';
 
-const API_URL = 'http://192.168.1.45:3309/api';
+const API_URL = process.env.EXPO_PUBLIC_API_URL ||'http://192.168.1.45:3309/api';
 
 export const api = axios.create({
     baseURL: API_URL,
-    headers: { 'Content-Type': 'application/json' },
+    timeout: 10000,
+    headers: {
+        'Content-Type': 'application/json',
+        'ngrok-skip-browser-warning': 'true',
+    },
 });
 
 export const authService = {

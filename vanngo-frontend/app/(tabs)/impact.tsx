@@ -42,12 +42,14 @@ export default function ImpactDashboardScreen() {
     };
 
     // Calculs des indicateurs du tableau de bord
-    const totalCo2 = historique
-        .reduce((acc, item) => acc + Number(item.co2_economise || 0), 0)
+    // app/(tabs)/impact.tsx
+    const items = Array.isArray(historique) ? historique : [];
+    const totalCo2 = items
+        .reduce((acc, item) => acc + Number(item?.co2_economise || 0), 0)
         .toFixed(1);
 
-    const totalKm = historique
-        .reduce((acc, item) => acc + Number(item.distance_km || 0), 0)
+    const totalKm = items
+        .reduce((acc, item) => acc + Number(item?.distance_km || 0), 0)
         .toFixed(0);
 
     const nbTrajets = historique.length;
@@ -68,8 +70,10 @@ export default function ImpactDashboardScreen() {
     return (
         <SafeAreaView className="flex-1 bg-[#F8FAFC]">
             <FlatList
-                data={historique}
-                keyExtractor={(item) => item.id_historique.toString()}
+                data={Array.isArray(historique) ? historique : []}
+                keyExtractor={(item, index) =>
+                    item?.id_historique != null ? String(item.id_historique) : `historique-${index}`
+                }
                 contentContainerStyle={{ padding: 20, paddingBottom: 40 }}
                 refreshControl={
                     <RefreshControl
@@ -83,12 +87,6 @@ export default function ImpactDashboardScreen() {
                         {/* En-tête avec Logotype */}
                         <View className="flex-row items-center justify-between mb-5">
                             <Logo variant="light" size="sm" />
-                            <View className="bg-[#DCFCE7] px-3 py-1.5 rounded-xl flex-row items-center gap-1.5">
-                                <Award color="#15803D" size={14} strokeWidth={2.2} />
-                                <Text className="text-[#15803D] font-bold text-xs">
-                                    Éco-campus UBS
-                                </Text>
-                            </View>
                         </View>
 
                         {/* Titre H2 (Écran) */}

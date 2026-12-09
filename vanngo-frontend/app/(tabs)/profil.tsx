@@ -7,6 +7,8 @@ import {
     ScrollView,
     Alert,
     Modal,
+    Platform,
+    KeyboardAvoidingView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
@@ -74,6 +76,8 @@ export default function ProfilScreen() {
             setTypeProfil(user.type_profil);
         }
     }, [user]);
+
+    const listeVehicules = Array.isArray(vehicules) ? vehicules : [];
 
     // Sauvegarde des modifications du profil
     const handleSaveProfil = async () => {
@@ -331,9 +335,9 @@ export default function ProfilScreen() {
                     </View>
                 ) : (
                     <View className="mb-6">
-                        {vehicules.map((v) => (
+                        {listeVehicules.map((v, index) => (
                             <View
-                                key={v.id_vehicules}
+                                key={v?.id_vehicules != null ? String(v.id_vehicules) : `vehicule-${index}`}                                
                                 className="bg-white border border-[#E2E8F0] rounded-2xl p-4 mb-3 flex-row items-center justify-between"
                             >
                                 <View className="flex-row items-center gap-3 flex-1">
@@ -383,81 +387,86 @@ export default function ProfilScreen() {
                 transparent
                 onRequestClose={() => setModalVisible(false)}
             >
-                <View className="flex-1 bg-black/50 justify-end">
-                    <View className="bg-white rounded-t-3xl p-6">
-                        <View className="flex-row items-center justify-between mb-5">
-                            <Text className="text-[20px] font-extrabold text-[#0F172A]">
-                                {editingVehicule ? 'Modifier le véhicule' : 'Ajouter un véhicule'}
-                            </Text>
-                            <TouchableOpacity
-                                onPress={() => setModalVisible(false)}
-                                className="w-9 h-9 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] items-center justify-center"
-                            >
-                                <X color="#0F172A" size={18} />
-                            </TouchableOpacity>
-                        </View>
-
-                        <Text className="text-xs font-bold text-[#0F172A] mb-1.5">Marque</Text>
-                        <TextInput
-                            placeholder="Ex : Peugeot, Renault, Clio..."
-                            placeholderTextColor="#94A3B8"
-                            value={marque}
-                            onChangeText={setMarque}
-                            className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-4 py-3 text-[15px] text-[#0F172A] mb-3.5"
-                        />
-
-                        <Text className="text-xs font-bold text-[#0F172A] mb-1.5">Modèle</Text>
-                        <TextInput
-                            placeholder="Ex : 208, Zoé, Yaris..."
-                            placeholderTextColor="#94A3B8"
-                            value={modele}
-                            onChangeText={setModele}
-                            className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-4 py-3 text-[15px] text-[#0F172A] mb-3.5"
-                        />
-
-                        <Text className="text-xs font-bold text-[#0F172A] mb-2">Motorisation</Text>
-                        <View className="flex-row flex-wrap gap-2 mb-4">
-                            {MOTORISATIONS.map((m) => (
+                <KeyboardAvoidingView
+                    behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                    className="flex-1 bg-black/50 justify-end"
+                >
+                    <View className="flex-1 bg-black/50 justify-end">
+                        <View className="bg-white rounded-t-3xl p-6">
+                            <View className="flex-row items-center justify-between mb-5">
+                                <Text className="text-[20px] font-extrabold text-[#0F172A]">
+                                    {editingVehicule ? 'Modifier le véhicule' : 'Ajouter un véhicule'}
+                                </Text>
                                 <TouchableOpacity
-                                    key={m.value}
-                                    onPress={() => setMotorisation(m.value)}
-                                    className={`px-3.5 py-2 rounded-xl border ${motorisation === m.value
-                                            ? 'border-[#15803D] bg-[#DCFCE7]'
-                                            : 'border-[#E2E8F0] bg-[#F8FAFC]'
-                                        }`}
+                                    onPress={() => setModalVisible(false)}
+                                    className="w-9 h-9 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] items-center justify-center"
                                 >
-                                    <Text
-                                        className={`text-xs font-bold ${motorisation === m.value ? 'text-[#15803D]' : 'text-[#0F172A]'
+                                    <X color="#0F172A" size={18} />
+                                </TouchableOpacity>
+                            </View>
+
+                            <Text className="text-xs font-bold text-[#0F172A] mb-1.5">Marque</Text>
+                            <TextInput
+                                placeholder="Ex : Peugeot, Renault, Clio..."
+                                placeholderTextColor="#94A3B8"
+                                value={marque}
+                                onChangeText={setMarque}
+                                className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-4 py-3 text-[15px] text-[#0F172A] mb-3.5"
+                            />
+
+                            <Text className="text-xs font-bold text-[#0F172A] mb-1.5">Modèle</Text>
+                            <TextInput
+                                placeholder="Ex : 208, Zoé, Yaris..."
+                                placeholderTextColor="#94A3B8"
+                                value={modele}
+                                onChangeText={setModele}
+                                className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-4 py-3 text-[15px] text-[#0F172A] mb-3.5"
+                            />
+
+                            <Text className="text-xs font-bold text-[#0F172A] mb-2">Motorisation</Text>
+                            <View className="flex-row flex-wrap gap-2 mb-4">
+                                {MOTORISATIONS.map((m) => (
+                                    <TouchableOpacity
+                                        key={m.value}
+                                        onPress={() => setMotorisation(m.value)}
+                                        className={`px-3.5 py-2 rounded-xl border ${motorisation === m.value
+                                                ? 'border-[#15803D] bg-[#DCFCE7]'
+                                                : 'border-[#E2E8F0] bg-[#F8FAFC]'
                                             }`}
                                     >
-                                        {m.label}
-                                    </Text>
-                                </TouchableOpacity>
-                            ))}
-                        </View>
+                                        <Text
+                                            className={`text-xs font-bold ${motorisation === m.value ? 'text-[#15803D]' : 'text-[#0F172A]'
+                                                }`}
+                                        >
+                                            {m.label}
+                                        </Text>
+                                    </TouchableOpacity>
+                                ))}
+                            </View>
 
-                        <Text className="text-xs font-bold text-[#0F172A] mb-1.5">
-                            Consommation moyenne (L/100km ou kWh/100km)
-                        </Text>
-                        <TextInput
-                            placeholder="Ex : 5.8"
-                            placeholderTextColor="#94A3B8"
-                            value={consommation}
-                            onChangeText={setConsommation}
-                            keyboardType="decimal-pad"
-                            className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-4 py-3 text-[15px] text-[#0F172A] mb-6"
-                        />
-
-                        <TouchableOpacity
-                            onPress={handleSaveVehicule}
-                            className="bg-[#0F172A] py-4 rounded-xl items-center"
-                        >
-                            <Text className="text-white font-bold text-[15px]">
-                                {editingVehicule ? 'Enregistrer le véhicule' : 'Ajouter ce véhicule'}
+                            <Text className="text-xs font-bold text-[#0F172A] mb-1.5">
+                                Consommation moyenne (L/100km ou kWh/100km)
                             </Text>
-                        </TouchableOpacity>
+                            <TextInput
+                                placeholder="Ex : 5.8"
+                                placeholderTextColor="#94A3B8"
+                                value={consommation}
+                                onChangeText={setConsommation}
+                                keyboardType="decimal-pad"
+                                className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-4 py-3 text-[15px] text-[#0F172A] mb-6"
+                            />
+
+                            <TouchableOpacity
+                                onPress={handleSaveVehicule}
+                                className="bg-[#0F172A] py-4 rounded-xl items-center"
+                            >
+                                <Text className="text-white font-bold text-[15px]">
+                                    {editingVehicule ? 'Enregistrer le véhicule' : 'Ajouter ce véhicule'}
+                                </Text>
+                            </TouchableOpacity>
+                        </View>
                     </View>
-                </View>
+                </KeyboardAvoidingView>
             </Modal>
         </SafeAreaView>
     );

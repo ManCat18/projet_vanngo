@@ -8,6 +8,8 @@ export function MesReservationsSection() {
     const { user } = useAuth();
     const [reservations, setReservations] = useState<any[]>([]);
 
+    const listeReservations = Array.isArray(reservations) ? reservations : [];
+    
     const chargerReservations = useCallback(async () => {
         if (!user) return;
         try {
@@ -39,7 +41,7 @@ export function MesReservationsSection() {
         }
     };
 
-    if (reservations.length === 0) return null;
+    if (listeReservations.length === 0) return null;
 
     return (
         <View className="mb-6">
@@ -47,9 +49,9 @@ export function MesReservationsSection() {
                 Mes réservations
             </Text>
 
-            {reservations.map((resa) => (
+            {listeReservations.map((resa, index) => (
                 <View
-                    key={resa.id_reservation}
+                    key={resa?.id_reservation != null ? String(resa.id_reservation) : `reservation-${index}`}
                     className="bg-white border border-[#E2E8F0] rounded-2xl p-4 mb-3"
                 >
                     <View className="flex-row items-center justify-between mb-2">
