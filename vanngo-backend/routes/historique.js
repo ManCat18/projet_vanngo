@@ -30,7 +30,7 @@ function calculerCo2Economise(distanceKm, consommationL100, motorisation, nombre
         electrique: 0.2
     };
 
-    const facteur = facteursCarburant[motorisation] || 2.3; // Valeur par défaut : essence
+    const facteur = facteursCarburant[motorisation] || facteursCarburant.essence; // Valeur par défaut : essence
 
     const litresConsommes = (distanceKm * consommationL100) / 100;
 
