@@ -21,12 +21,14 @@ import {
     Mail,
     X,
     Check,
+    Sparkles,
 } from 'lucide-react-native';
 import { useAuth } from '../../context/AuthContext';
 import { vehiculesService, utilisateurService } from '../../services/api';
 import { Logo } from '../../components/Logo';
 import { TypeProfil, Vehicule } from '../../types';
-import {MesReservationsSection} from "../../components/MesReservationSection";
+import { MesReservationsSection } from '../../components/MesReservationSection';
+import { UserAvatar } from '../../components/UserAvatar';
 
 type Motorisation = 'essence' | 'diesel' | 'hybride' | 'electrique';
 
@@ -36,6 +38,13 @@ const MOTORISATIONS: { value: Motorisation; label: string }[] = [
     { value: 'hybride', label: 'Hybride' },
     { value: 'electrique', label: 'Électrique' },
 ];
+
+const facteursCarburant: Record<Motorisation, number> = {
+    essence: 6.5,
+    diesel: 5.5,
+    hybride: 5,
+    electrique: 0,
+};
 
 export default function ProfilScreen() {
     const { user, signIn, signOut } = useAuth();
@@ -53,13 +62,22 @@ export default function ProfilScreen() {
     const [marque, setMarque] = useState('');
     const [modele, setModele] = useState('');
     const [motorisation, setMotorisation] = useState<Motorisation>('essence');
-    const [consommation, setConsommation] = useState('5.8');
+    const [consommation, setConsommation] = useState(String(facteursCarburant.essence));
+    const [isSavingVehicule, setIsSavingVehicule] = useState(false);
 
     const chargerVehicules = useCallback(async () => {
         if (!user) return;
+        const userId = user.id_utilisateur ?? (user as any).id;
+        if (!userId) return;
+
         try {
-            const res = await vehiculesService.getByUser(user.id_utilisateur);
-            setVehicules(res.data || []);
+            const res = await vehiculesService.getByUser(userId);
+            const data = Array.isArray(res?.data)
+                ? res.data
+                : Array.isArray(res?.data?.data)
+                    ? res.data.data
+                    : [];
+            setVehicules(data);
         } catch (error) {
             console.error('Erreur chargement véhicules :', error);
         }
@@ -79,6 +97,12 @@ export default function ProfilScreen() {
 
     const listeVehicules = Array.isArray(vehicules) ? vehicules : [];
 
+    // Sélection d'une motorisation avec mise à jour auto de la consommation
+    const handleSelectMotorisation = (m: Motorisation) => {
+        setMotorisation(m);
+        setConsommation(String(facteursCarburant[m]));
+    };
+
     // Sauvegarde des modifications du profil
     const handleSaveProfil = async () => {
         if (!user) return;
@@ -88,13 +112,16 @@ export default function ProfilScreen() {
         }
 
         const updatedUser = { ...user, prenom: prenom.trim(), nom: nom.trim(), type_profil: typeProfil };
+        const userId = user.id_utilisateur ?? (user as any).id;
 
         try {
-            await utilisateurService.update(user.id_utilisateur, {
-                prenom: updatedUser.prenom,
-                nom: updatedUser.nom,
-                type_profil: updatedUser.type_profil,
-            });
+            if (userId) {
+                await utilisateurService.update(userId, {
+                    prenom: updatedUser.prenom,
+                    nom: updatedUser.nom,
+                    type_profil: updatedUser.type_profil,
+                });
+            }
         } catch {
             // Fallback si la route PUT /utilisateurs/:id n'est pas encore exposée côté backend
         }
@@ -110,79 +137,113 @@ export default function ProfilScreen() {
         setMarque('');
         setModele('');
         setMotorisation('essence');
-        setConsommation('5.8');
+        setConsommation(String(facteursCarburant.essence));
         setModalVisible(true);
     };
 
     const ouvrirModalEdition = (v: Vehicule) => {
         setEditingVehicule(v);
-        setMarque(v.marque);
-        setModele(v.modele);
-        setMotorisation(v.motorisation);
-        setConsommation(String(v.consommation));
+        setMarque((v.marque || '').toUpperCase());
+        setModele((v.modele || '').toUpperCase());
+        const mot: Motorisation =
+            v.motorisation in facteursCarburant ? v.motorisation : 'essence';
+        setMotorisation(mot);
+        setConsommation(
+            v.consommation != null && String(v.consommation) !== ''
+                ? String(v.consommation)
+                : String(facteursCarburant[mot])
+        );
         setModalVisible(true);
     };
 
     // Sauvegarde véhicule (création ou modification)
     const handleSaveVehicule = async () => {
-        if (!user) return;
-        if (!marque.trim() || !modele.trim()) {
+        if (!user || isSavingVehicule) return;
+        const marqueClean = marque.trim().toUpperCase();
+        const modeleClean = modele.trim().toUpperCase();
+
+        if (!marqueClean || !modeleClean) {
             Alert.alert('Champs requis', 'Indique la marque et le modèle du véhicule.');
             return;
         }
 
-        const consoNum = parseFloat(consommation.replace(',', '.')) || 0;
+        const userId = user.id_utilisateur ?? (user as any).id;
+        if (!userId) {
+            Alert.alert('Erreur session', 'Identifiant utilisateur introuvable. Reconnecte-toi.');
+            return;
+        }
 
+        const parsedConso = parseFloat(consommation.replace(',', '.'));
+        const consoNum = Number.isFinite(parsedConso) ? parsedConso : facteursCarburant[motorisation];
+
+        setIsSavingVehicule(true);
         try {
             if (editingVehicule) {
+                const vehiculeId = editingVehicule.id_vehicules ?? (editingVehicule as any).id;
                 try {
-                    await vehiculesService.modifier(editingVehicule.id_vehicules, {
-                        marque: marque.trim(),
-                        modele: modele.trim(),
+                    await vehiculesService.modifier(vehiculeId, {
+                        marque: marqueClean,
+                        modele: modeleClean,
                         motorisation,
                         consommation: consoNum,
                     });
-                } catch {
-                    // Mise à jour locale immédiate si PUT non implémenté
+                } catch (err) {
+                    console.error('Erreur modification véhicule API :', (err as any)?.response?.data || err);
                 }
 
                 setVehicules((prev) =>
                     prev.map((item) =>
-                        item.id_vehicules === editingVehicule.id_vehicules
-                            ? { ...item, marque: marque.trim(), modele: modele.trim(), motorisation, consommation: consoNum }
+                        (item.id_vehicules ?? (item as any).id) === vehiculeId
+                            ? { ...item, marque: marqueClean, modele: modeleClean, motorisation, consommation: consoNum }
                             : item
                     )
                 );
-                Alert.alert('Véhicule modifié', `${marque} ${modele} a été mis à jour.`);
+                Alert.alert('Véhicule modifié', `${marqueClean} ${modeleClean} a été mis à jour.`);
+                setModalVisible(false);
             } else {
                 const res = await vehiculesService.ajouter({
-                    utilisateur_id: user.id_utilisateur,
-                    marque: marque.trim(),
-                    modele: modele.trim(),
+                    utilisateur_id: userId,
+                    marque: marqueClean,
+                    modele: modeleClean,
                     motorisation,
                     consommation: consoNum,
                 });
 
+                const createdId =
+                    res?.data?.id ??
+                    res?.data?.id_vehicules ??
+                    res?.data?.data?.id ??
+                    res?.data?.data?.id_vehicules ??
+                    Date.now();
+
                 const nouveau: Vehicule = {
-                    id_vehicules: res.data?.id || Date.now(),
-                    utilisateur_id: user.id_utilisateur,
-                    marque: marque.trim(),
-                    modele: modele.trim(),
+                    id_vehicules: createdId,
+                    utilisateur_id: userId,
+                    marque: marqueClean,
+                    modele: modeleClean,
                     motorisation,
                     consommation: consoNum,
                 };
-                setVehicules((prev) => [...prev, nouveau]);
-                Alert.alert('Véhicule ajouté', `${marque} ${modele} est prêt pour tes trajets !`);
-            }
 
-            setModalVisible(false);
-        } catch (error) {
-            Alert.alert('Erreur', "Impossible d'enregistrer le véhicule.");
+                setVehicules((prev) => [...prev, nouveau]);
+                await chargerVehicules();
+                Alert.alert('Véhicule ajouté', `${marqueClean} ${modeleClean} est prêt pour tes trajets !`);
+                setModalVisible(false);
+            }
+        } catch (error: any) {
+            console.error('Erreur enregistrement véhicule :', error?.response?.data || error);
+            const messageApi =
+                error?.response?.data?.message ||
+                error?.response?.data?.error ||
+                "Impossible d'enregistrer le véhicule.";
+            Alert.alert('Erreur', messageApi);
+        } finally {
+            setIsSavingVehicule(false);
         }
     };
 
     const confirmerDeconnexion = () => {
-        Alert.alert('Déconnexion', 'Souhaites-tu vraiment te déconnecter de Vann\'Go ?', [
+        Alert.alert('Déconnexion', "Souhaites-tu vraiment te déconnecter de Vann'Go ?", [
             { text: 'Annuler', style: 'cancel' },
             { text: 'Se déconnecter', style: 'destructive', onPress: signOut },
         ]);
@@ -191,193 +252,197 @@ export default function ProfilScreen() {
     const initiales = `${user?.prenom?.[0] || ''}${user?.nom?.[0] || ''}`.toUpperCase();
 
     return (
-        <SafeAreaView className="flex-1 bg-[#F8FAFC]">
-            <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 48 }}>
-                {/* En-tête avec Logotype */}
-                <View className="flex-row items-center justify-between mb-5">
-                    <Logo variant="light" size="sm" />
-                    <TouchableOpacity
-                        onPress={() => setIsEditingProfil(!isEditingProfil)}
-                        className="flex-row items-center gap-1.5 bg-white border border-[#E2E8F0] px-3 py-1.5 rounded-xl"
-                    >
-                        <Edit3 color="#0F172A" size={14} strokeWidth={2} />
-                        <Text className="text-xs font-bold text-[#0F172A]">
-                            {isEditingProfil ? 'Annuler' : 'Modifier'}
-                        </Text>
-                    </TouchableOpacity>
-                </View>
-
-                {/* Titre H2 (Écran) */}
-                <Text className="text-[24px] font-extrabold text-[#0F172A] mb-4">
-                    Mon Profil
-                </Text>
-
-                {/* Carte Identité Utilisateur */}
-                <View className="bg-white border border-[#E2E8F0] rounded-2xl p-5 mb-6">
-                    <View className="flex-row items-center gap-3.5 mb-4">
-                        <View className="w-14 h-14 rounded-xl bg-[#DCFCE7] items-center justify-center">
-                            <Text className="text-[#15803D] font-extrabold text-lg">
-                                {initiales || 'VG'}
+        <SafeAreaView className="flex-1 bg-[#F5F8F7]" edges={['top']}>
+            <ScrollView contentContainerStyle={{ paddingBottom: 48 }} showsVerticalScrollIndicator={false}>
+                {/* Bandeau supérieur inspiré de la maquette profil */}
+                <View className="bg-[#0C2744] px-5 pt-4 pb-8 rounded-b-3xl">
+                    <View className="flex-row items-center justify-between mb-5">
+                        <Logo variant="dark" size="sm" />
+                        <TouchableOpacity
+                            onPress={() => setIsEditingProfil(!isEditingProfil)}
+                            activeOpacity={0.85}
+                            className="flex-row items-center gap-1.5 bg-white/15 border border-white/15 px-3 py-1.5 rounded-xl"
+                        >
+                            <Edit3 color="#FFFFFF" size={13} strokeWidth={2} />
+                            <Text className="text-xs font-bold text-white">
+                                {isEditingProfil ? 'Annuler' : 'Modifier'}
                             </Text>
-                        </View>
+                        </TouchableOpacity>
+                    </View>
+
+                    <View className="flex-row items-center gap-3.5">
+                        <UserAvatar size={64} />
 
                         <View className="flex-1">
-                            <Text className="text-[18px] font-bold text-[#0F172A]">
-                                {user?.prenom} {user?.nom}
+                            <Text className="text-[20px] font-extrabold text-white" numberOfLines={1}>
+                                {user?.prenom}
                             </Text>
-                            <View className="flex-row items-center gap-1.5 mt-0.5">
-                                <Mail color="#64748B" size={13} strokeWidth={2} />
-                                <Text className="text-xs text-[#64748B]" numberOfLines={1}>
+                            <View className="flex-row items-center gap-1.5 mt-1">
+                                <Mail color="#9CE1C2" size={13} strokeWidth={2} />
+                                <Text className="text-xs text-white/80" numberOfLines={1}>
                                     {user?.email_univ}
                                 </Text>
                             </View>
-                        </View>
-                    </View>
-
-                    {!isEditingProfil ? (
-                        /* Mode lecture : badge rôle */
-                        <View className="flex-row items-center justify-between pt-3.5 border-t border-[#E2E8F0]">
-                            <Text className="text-xs font-semibold text-[#64748B]">
-                                Profil principal
-                            </Text>
-                            <View className="bg-[#DCFCE7] px-3 py-1 rounded-xl flex-row items-center gap-1.5">
+                            <View className="mt-2 self-start bg-[#18875D]/35 border border-[#9CE1C2]/30 px-2.5 py-0.5 rounded-full flex-row items-center gap-1.5">
                                 {user?.type_profil === 'conducteur' ? (
-                                    <Car color="#15803D" size={14} strokeWidth={2.2} />
+                                    <Car color="#9CE1C2" size={12} strokeWidth={2.2} />
                                 ) : (
-                                    <UserCheck color="#15803D" size={14} strokeWidth={2.2} />
+                                    <UserCheck color="#9CE1C2" size={12} strokeWidth={2.2} />
                                 )}
-                                <Text className="text-[#15803D] font-bold text-xs capitalize">
-                                    {user?.type_profil}
+                                <Text className="text-[#9CE1C2] font-bold text-[11px] capitalize">
+                                    {user?.type_profil || 'passager'}
                                 </Text>
                             </View>
                         </View>
-                    ) : (
-                        /* Mode édition du profil */
-                        <View className="pt-3.5 border-t border-[#E2E8F0]">
-                            <View className="flex-row gap-3 mb-3">
-                                <View className="flex-1">
-                                    <Text className="text-xs font-bold text-[#0F172A] mb-1">Prénom</Text>
-                                    <TextInput
-                                        value={prenom}
-                                        onChangeText={setPrenom}
-                                        className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3.5 py-2.5 text-[15px] text-[#0F172A]"
-                                    />
-                                </View>
-                                <View className="flex-1">
-                                    <Text className="text-xs font-bold text-[#0F172A] mb-1">Nom</Text>
-                                    <TextInput
-                                        value={nom}
-                                        onChangeText={setNom}
-                                        className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3.5 py-2.5 text-[15px] text-[#0F172A]"
-                                    />
-                                </View>
-                            </View>
-
-                            <Text className="text-xs font-bold text-[#0F172A] mb-2">
-                                Mode de déplacement principal
-                            </Text>
-                            <View className="flex-row gap-3 mb-4">
-                                {(['passager', 'conducteur'] as TypeProfil[]).map((role) => (
-                                    <TouchableOpacity
-                                        key={role}
-                                        onPress={() => setTypeProfil(role)}
-                                        className={`flex-1 py-2.5 rounded-xl border flex-row items-center justify-center gap-2 ${typeProfil === role
-                                                ? 'border-[#15803D] bg-[#DCFCE7]'
-                                                : 'border-[#E2E8F0] bg-[#F8FAFC]'
-                                            }`}
-                                    >
-                                        <Text
-                                            className={`font-bold text-xs capitalize ${typeProfil === role ? 'text-[#15803D]' : 'text-[#0F172A]'
-                                                }`}
-                                        >
-                                            {role}
-                                        </Text>
-                                    </TouchableOpacity>
-                                ))}
-                            </View>
-
-                            <TouchableOpacity
-                                onPress={handleSaveProfil}
-                                className="bg-[#15803D] py-3 rounded-xl flex-row items-center justify-center gap-2"
-                            >
-                                <Check color="#FFFFFF" size={16} strokeWidth={2.5} />
-                                <Text className="text-white font-bold text-sm">
-                                    Enregistrer les modifications
-                                </Text>
-                            </TouchableOpacity>
-                        </View>
-                    )}
-                </View>
-
-                {/* Section Véhicules (Titre H3 + bouton Ajouter) */}
-                <View className="flex-row items-center justify-between mb-3">
-                    <Text className="text-[18px] font-bold text-[#0F172A]">
-                        Mes véhicules
-                    </Text>
-                    <TouchableOpacity
-                        onPress={ouvrirModalAjout}
-                        className="bg-[#0F172A] px-3.5 py-2 rounded-xl flex-row items-center gap-1.5"
-                    >
-                        <Plus color="#FFFFFF" size={15} strokeWidth={2.5} />
-                        <Text className="text-white font-bold text-xs">Ajouter</Text>
-                    </TouchableOpacity>
-                </View>
-
-                {vehicules.length === 0 ? (
-                    <View className="bg-white border border-[#E2E8F0] rounded-2xl p-5 mb-6 items-center">
-                        <Car color="#64748B" size={26} strokeWidth={1.8} />
-                        <Text className="text-[#0F172A] font-bold text-sm mt-2">
-                            Aucun véhicule enregistré
-                        </Text>
-                        <Text className="text-[#64748B] text-xs text-center mt-1">
-                            Ajoute ton véhicule pour proposer des trajets et calculer automatiquement tes économies de CO₂.
-                        </Text>
                     </View>
-                ) : (
-                    <View className="mb-6">
-                        {listeVehicules.map((v, index) => (
-                            <View
-                                key={v?.id_vehicules != null ? String(v.id_vehicules) : `vehicule-${index}`}                                
-                                className="bg-white border border-[#E2E8F0] rounded-2xl p-4 mb-3 flex-row items-center justify-between"
-                            >
-                                <View className="flex-row items-center gap-3 flex-1">
-                                    <View className="w-11 h-11 rounded-xl bg-[#DCFCE7] items-center justify-center">
-                                        <Car color="#15803D" size={20} strokeWidth={2} />
+                </View>
+
+                <View className="px-5 -mt-3">
+                    {/* Carte Identité / Édition Profil */}
+                    <View className="bg-white border border-[#DCE7E3] rounded-2xl p-4 mb-5">
+                        <View className="flex-row items-center justify-between">
+                            <View className="flex-row items-center gap-2">
+                                <Sparkles color="#18875D" size={15} strokeWidth={2.2} />
+                                <Text className="text-xs font-extrabold uppercase tracking-wider text-[#526778]">
+                                    Informations du profil
+                                </Text>
+                            </View>
+                            <Text className="text-xs font-bold text-[#18875D] capitalize">
+                                {user?.type_profil}
+                            </Text>
+                        </View>
+
+                        {isEditingProfil && (
+                            <View className="pt-3.5 mt-3.5 border-t border-[#F0F5F3]">
+                                <View className="flex-row gap-3 mb-3">
+                                    <View className="flex-1">
+                                        <Text className="text-xs font-bold text-[#0C2744] mb-1">Prénom</Text>
+                                        <TextInput
+                                            value={prenom}
+                                            onChangeText={setPrenom}
+                                            className="bg-[#FAFDFB] border border-[#DCE7E3] rounded-xl px-3.5 py-2.5 text-[15px] text-[#0C2744]"
+                                        />
                                     </View>
                                     <View className="flex-1">
-                                        <Text className="text-[15px] font-bold text-[#0F172A]">
-                                            {v.marque} {v.modele}
-                                        </Text>
-                                        <View className="flex-row items-center gap-2 mt-0.5">
-                                            <Fuel color="#64748B" size={12} strokeWidth={2} />
-                                            <Text className="text-xs text-[#64748B] capitalize">
-                                                {v.motorisation} • {v.consommation} L/100km
-                                            </Text>
-                                        </View>
+                                        <Text className="text-xs font-bold text-[#0C2744] mb-1">Nom</Text>
+                                        <TextInput
+                                            value={nom}
+                                            onChangeText={setNom}
+                                            className="bg-[#FAFDFB] border border-[#DCE7E3] rounded-xl px-3.5 py-2.5 text-[15px] text-[#0C2744]"
+                                        />
                                     </View>
+                                </View>
+
+                                <Text className="text-xs font-bold text-[#0C2744] mb-2">
+                                    Mode de déplacement principal
+                                </Text>
+                                <View className="flex-row gap-3 mb-4">
+                                    {(['passager', 'conducteur'] as TypeProfil[]).map((role) => (
+                                        <TouchableOpacity
+                                            key={role}
+                                            onPress={() => setTypeProfil(role)}
+                                            className={`flex-1 py-2.5 rounded-xl border flex-row items-center justify-center gap-2 ${typeProfil === role
+                                                ? 'border-[#18875D] bg-[#E7F5EE]'
+                                                : 'border-[#DCE7E3] bg-[#FAFDFB]'
+                                                }`}
+                                        >
+                                            <Text
+                                                className={`font-bold text-xs capitalize ${typeProfil === role ? 'text-[#18875D]' : 'text-[#0C2744]'
+                                                    }`}
+                                            >
+                                                {role}
+                                            </Text>
+                                        </TouchableOpacity>
+                                    ))}
                                 </View>
 
                                 <TouchableOpacity
-                                    onPress={() => ouvrirModalEdition(v)}
-                                    className="bg-[#F8FAFC] border border-[#E2E8F0] px-3 py-2 rounded-xl"
+                                    onPress={handleSaveProfil}
+                                    className="bg-[#18875D] py-3 rounded-xl flex-row items-center justify-center gap-2"
                                 >
-                                    <Text className="text-[#0F172A] font-bold text-xs">Modifier</Text>
+                                    <Check color="#FFFFFF" size={16} strokeWidth={2.5} />
+                                    <Text className="text-white font-bold text-sm">
+                                        Enregistrer les modifications
+                                    </Text>
                                 </TouchableOpacity>
                             </View>
-                        ))}
+                        )}
                     </View>
-                )}
-                <MesReservationsSection />
 
-                {/* Bouton Déconnexion (Couleur sémantique erreur #EF4444) */}
-                <TouchableOpacity
-                    onPress={confirmerDeconnexion}
-                    activeOpacity={0.85}
-                    className="bg-[#EF4444] py-4 rounded-xl flex-row items-center justify-center gap-2 mt-2"
-                >
-                    <LogOut color="#FFFFFF" size={18} strokeWidth={2.2} />
-                    <Text className="text-white font-bold text-[15px]">Se déconnecter</Text>
-                </TouchableOpacity>
+                    {/* Section Véhicules */}
+                    <View className="flex-row items-center justify-between mb-3">
+                        <Text className="text-[18px] font-bold text-[#0C2744]">
+                            Mes véhicules
+                        </Text>
+                        <TouchableOpacity
+                            onPress={ouvrirModalAjout}
+                            className="bg-[#0C2744] px-3.5 py-2 rounded-xl flex-row items-center gap-1.5"
+                        >
+                            <Plus color="#FFFFFF" size={15} strokeWidth={2.5} />
+                            <Text className="text-white font-bold text-xs">Ajouter</Text>
+                        </TouchableOpacity>
+                    </View>
+
+                    {vehicules.length === 0 ? (
+                        <View className="bg-white border border-[#DCE7E3] rounded-2xl p-5 mb-6 items-center">
+                            <View className="w-11 h-11 rounded-2xl bg-[#E7F5EE] items-center justify-center">
+                                <Car color="#18875D" size={22} strokeWidth={1.9} />
+                            </View>
+                            <Text className="text-[#0C2744] font-bold text-sm mt-2.5">
+                                Aucun véhicule enregistré
+                            </Text>
+                            <Text className="text-[#526778] text-xs text-center mt-1 leading-4">
+                                Ajoute ton véhicule pour proposer des trajets et calculer automatiquement tes économies de CO₂.
+                            </Text>
+                        </View>
+                    ) : (
+                        <View className="mb-6">
+                            {listeVehicules.map((v, index) => (
+                                <View
+                                    key={v?.id_vehicules != null ? String(v.id_vehicules) : `vehicule-${index}`}
+                                    className="bg-white border border-[#DCE7E3] rounded-2xl p-4 mb-3 flex-row items-center justify-between"
+                                >
+                                    <View className="flex-row items-center gap-3 flex-1">
+                                        <View className="w-11 h-11 rounded-xl bg-[#E7F5EE] items-center justify-center">
+                                            <Car color="#18875D" size={20} strokeWidth={2} />
+                                        </View>
+                                        <View className="flex-1">
+                                            <Text className="text-[15px] font-bold text-[#0C2744]">
+                                                {v.marque} {v.modele}
+                                            </Text>
+                                            <View className="flex-row items-center gap-1.5 mt-0.5">
+                                                <Fuel color="#526778" size={12} strokeWidth={2} />
+                                                <Text className="text-xs text-[#526778] capitalize">
+                                                    {v.motorisation} • {v.consommation} L/100km
+                                                </Text>
+                                            </View>
+                                        </View>
+                                    </View>
+
+                                    <TouchableOpacity
+                                        onPress={() => ouvrirModalEdition(v)}
+                                        className="bg-[#F0F5F3] border border-[#DCE7E3] px-3 py-2 rounded-xl"
+                                    >
+                                        <Text className="text-[#0C2744] font-bold text-xs">Modifier</Text>
+                                    </TouchableOpacity>
+                                </View>
+                            ))}
+                        </View>
+                    )}
+
+                    {/* Mes réservations */}
+                    <MesReservationsSection />
+
+                    {/* Bouton Déconnexion */}
+                    <TouchableOpacity
+                        onPress={confirmerDeconnexion}
+                        activeOpacity={0.85}
+                        className="bg-[#FEF3F2] border border-[#FECDCA] py-4 rounded-xl flex-row items-center justify-center gap-2 mt-4"
+                    >
+                        <LogOut color="#B42318" size={18} strokeWidth={2.2} />
+                        <Text className="text-[#B42318] font-bold text-[15px]">Se déconnecter</Text>
+                    </TouchableOpacity>
+                </View>
             </ScrollView>
 
             {/* Modale Ajout / Modification de véhicule */}
@@ -391,80 +456,92 @@ export default function ProfilScreen() {
                     behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
                     className="flex-1 bg-black/50 justify-end"
                 >
-                    <View className="flex-1 bg-black/50 justify-end">
-                        <View className="bg-white rounded-t-3xl p-6">
-                            <View className="flex-row items-center justify-between mb-5">
-                                <Text className="text-[20px] font-extrabold text-[#0F172A]">
-                                    {editingVehicule ? 'Modifier le véhicule' : 'Ajouter un véhicule'}
-                                </Text>
+                    <View className="bg-white rounded-t-3xl p-6">
+                        <View className="flex-row items-center justify-between mb-5">
+                            <Text className="text-[20px] font-extrabold text-[#0C2744]">
+                                {editingVehicule ? 'Modifier le véhicule' : 'Ajouter un véhicule'}
+                            </Text>
+                            <TouchableOpacity
+                                onPress={() => setModalVisible(false)}
+                                className="w-9 h-9 rounded-xl bg-[#F0F5F3] border border-[#DCE7E3] items-center justify-center"
+                            >
+                                <X color="#0C2744" size={18} />
+                            </TouchableOpacity>
+                        </View>
+
+                        <Text className="text-xs font-bold text-[#0C2744] mb-1.5">Marque</Text>
+                        <TextInput
+                            placeholder="Ex : Peugeot, Renault, Clio..."
+                            placeholderTextColor="#87969F"
+                            value={marque}
+                            onChangeText={setMarque}
+                            className="bg-[#FAFDFB] border border-[#DCE7E3] rounded-xl px-4 py-3 text-[15px] text-[#0C2744] mb-3.5"
+                        />
+
+                        <Text className="text-xs font-bold text-[#0C2744] mb-1.5">Modèle</Text>
+                        <TextInput
+                            placeholder="Ex : 208, Zoé, Yaris..."
+                            placeholderTextColor="#87969F"
+                            value={modele}
+                            onChangeText={setModele}
+                            className="bg-[#FAFDFB] border border-[#DCE7E3] rounded-xl px-4 py-3 text-[15px] text-[#0C2744] mb-3.5"
+                        />
+
+                        <Text className="text-xs font-bold text-[#0C2744] mb-2">Motorisation</Text>
+                        <View className="flex-row flex-wrap gap-2 mb-4">
+                            {MOTORISATIONS.map((m) => (
                                 <TouchableOpacity
-                                    onPress={() => setModalVisible(false)}
-                                    className="w-9 h-9 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] items-center justify-center"
+                                    key={m.value}
+                                    onPress={() => handleSelectMotorisation(m.value)}
+                                    className={`px-3.5 py-2 rounded-xl border ${motorisation === m.value
+                                        ? 'border-[#18875D] bg-[#E7F5EE]'
+                                        : 'border-[#DCE7E3] bg-[#FAFDFB]'
+                                        }`}
                                 >
-                                    <X color="#0F172A" size={18} />
-                                </TouchableOpacity>
-                            </View>
-
-                            <Text className="text-xs font-bold text-[#0F172A] mb-1.5">Marque</Text>
-                            <TextInput
-                                placeholder="Ex : Peugeot, Renault, Clio..."
-                                placeholderTextColor="#94A3B8"
-                                value={marque}
-                                onChangeText={setMarque}
-                                className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-4 py-3 text-[15px] text-[#0F172A] mb-3.5"
-                            />
-
-                            <Text className="text-xs font-bold text-[#0F172A] mb-1.5">Modèle</Text>
-                            <TextInput
-                                placeholder="Ex : 208, Zoé, Yaris..."
-                                placeholderTextColor="#94A3B8"
-                                value={modele}
-                                onChangeText={setModele}
-                                className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-4 py-3 text-[15px] text-[#0F172A] mb-3.5"
-                            />
-
-                            <Text className="text-xs font-bold text-[#0F172A] mb-2">Motorisation</Text>
-                            <View className="flex-row flex-wrap gap-2 mb-4">
-                                {MOTORISATIONS.map((m) => (
-                                    <TouchableOpacity
-                                        key={m.value}
-                                        onPress={() => setMotorisation(m.value)}
-                                        className={`px-3.5 py-2 rounded-xl border ${motorisation === m.value
-                                                ? 'border-[#15803D] bg-[#DCFCE7]'
-                                                : 'border-[#E2E8F0] bg-[#F8FAFC]'
+                                    <Text
+                                        className={`text-xs font-bold ${motorisation === m.value ? 'text-[#18875D]' : 'text-[#0C2744]'
                                             }`}
                                     >
-                                        <Text
-                                            className={`text-xs font-bold ${motorisation === m.value ? 'text-[#15803D]' : 'text-[#0F172A]'
-                                                }`}
-                                        >
-                                            {m.label}
-                                        </Text>
-                                    </TouchableOpacity>
-                                ))}
-                            </View>
+                                        {m.label}
+                                    </Text>
+                                </TouchableOpacity>
+                            ))}
+                        </View>
 
-                            <Text className="text-xs font-bold text-[#0F172A] mb-1.5">
+                        <View className="flex-row items-center justify-between mb-1.5">
+                            <Text className="text-xs font-bold text-[#0C2744]">
                                 Consommation moyenne (L/100km ou kWh/100km)
                             </Text>
-                            <TextInput
-                                placeholder="Ex : 5.8"
-                                placeholderTextColor="#94A3B8"
-                                value={consommation}
-                                onChangeText={setConsommation}
-                                keyboardType="decimal-pad"
-                                className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-4 py-3 text-[15px] text-[#0F172A] mb-6"
-                            />
-
                             <TouchableOpacity
-                                onPress={handleSaveVehicule}
-                                className="bg-[#0F172A] py-4 rounded-xl items-center"
+                                onPress={() => setConsommation(String(facteursCarburant[motorisation]))}
                             >
-                                <Text className="text-white font-bold text-[15px]">
-                                    {editingVehicule ? 'Enregistrer le véhicule' : 'Ajouter ce véhicule'}
+                                <Text className="text-[11px] font-bold text-[#18875D]">
+                                    Auto ({facteursCarburant[motorisation]})
                                 </Text>
                             </TouchableOpacity>
                         </View>
+                        <TextInput
+                            placeholder="Ex : 2.3"
+                            placeholderTextColor="#87969F"
+                            value={consommation}
+                            onChangeText={setConsommation}
+                            keyboardType="decimal-pad"
+                            className="bg-[#FAFDFB] border border-[#DCE7E3] rounded-xl px-4 py-3 text-[15px] text-[#0C2744] mb-6"
+                        />
+
+                        <TouchableOpacity
+                            onPress={handleSaveVehicule}
+                            disabled={isSavingVehicule}
+                            className="bg-[#0C2744] py-4 rounded-xl items-center"
+                        >
+                            <Text className="text-white font-bold text-[15px]">
+                                {isSavingVehicule
+                                    ? 'Enregistrement...'
+                                    : editingVehicule
+                                        ? 'Enregistrer le véhicule'
+                                        : 'Ajouter ce véhicule'}
+                            </Text>
+                        </TouchableOpacity>
                     </View>
                 </KeyboardAvoidingView>
             </Modal>

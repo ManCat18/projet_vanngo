@@ -14,7 +14,6 @@ import {
     Users,
     Car,
     PlusCircle,
-    CheckCircle2,
 } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../context/AuthContext';
@@ -30,6 +29,44 @@ const LIEUX_FREQUENTS = [
     'P+R Ouest',
 ];
 
+// Convertit "JJ/MM/AAAA" -> "AAAA-MM-JJ" pour l'API / MySQL
+function formatDateToISO(dateFr: string): string {
+    const match = dateFr.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    if (!match) return dateFr.trim();
+    const [, jour, mois, annee] = match;
+    return `${annee}-${mois}-${jour}`;
+}
+
+// Convertit "AAAA-MM-JJ" (ou objet Date) -> "JJ/MM/AAAA" pour l'affichage à l'écran
+function formatDateToFR(dateInput: string | Date): string {
+    if (dateInput instanceof Date) {
+        const jour = String(dateInput.getDate()).padStart(2, '0');
+        const mois = String(dateInput.getMonth() + 1).padStart(2, '0');
+        const annee = String(dateInput.getFullYear());
+        return `${jour}/${mois}/${annee}`;
+    }
+
+    const clean = dateInput.trim();
+    const isoMatch = clean.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (isoMatch) {
+        const [, annee, mois, jour] = isoMatch;
+        return `${jour}/${mois}/${annee}`;
+    }
+    return clean;
+}
+
+// Formate automatiquement la saisie au format JJ/MM/AAAA
+function formaterSaisieDateFR(text: string): string {
+    const digits = text.replace(/\D/g, '').slice(0, 8);
+    if (digits.length > 4) {
+        return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
+    }
+    if (digits.length > 2) {
+        return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+    }
+    return digits;
+}
+
 export default function ProposerScreen() {
     const { user } = useAuth();
     const router = useRouter();
@@ -38,9 +75,7 @@ export default function ProposerScreen() {
     const [selectedVehiculeId, setSelectedVehiculeId] = useState<number | null>(null);
     const [depart, setDepart] = useState('');
     const [arrivee, setArrivee] = useState('UBS - Campus Tohannic');
-    const [dateTrajet, setDateTrajet] = useState(
-        new Date().toISOString().slice(0, 10)
-    );
+    const [dateTrajet, setDateTrajet] = useState(() => formatDateToFR(new Date()));
     const [heureTrajet, setHeureTrajet] = useState('08:00');
     const [places, setPlaces] = useState(3);
 
@@ -75,7 +110,13 @@ export default function ProposerScreen() {
             return;
         }
 
-        const dateHeureSql = `${dateTrajet} ${heureTrajet}:00`;
+        const dateIso = formatDateToISO(dateTrajet);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) {
+            Alert.alert('Date invalide', 'Saisis une date valide au format JJ/MM/AAAA.');
+            return;
+        }
+
+        const dateHeureSql = `${dateIso} ${heureTrajet.trim()}:00`;
 
         try {
             await offresService.publier({
@@ -147,8 +188,8 @@ export default function ProposerScreen() {
                                     key={v?.id_vehicules != null ? String(v.id_vehicules) : `vehicule-${index}`}
                                     onPress={() => setSelectedVehiculeId(v.id_vehicules)}
                                     className={`mr-3 px-4 py-3 rounded-2xl border flex-row items-center gap-2.5 ${isSelected
-                                            ? 'bg-[#DCFCE7] border-[#15803D]'
-                                            : 'bg-white border-[#E2E8F0]'
+                                        ? 'bg-[#DCFCE7] border-[#15803D]'
+                                        : 'bg-white border-[#E2E8F0]'
                                         }`}
                                 >
                                     <Car
@@ -226,22 +267,25 @@ export default function ProposerScreen() {
 
                     {/* Date et Heure */}
                     <View className="flex-row gap-3 mb-4">
-                        <View className="flex-1">
+                        <View className="flex-1 min-w-0">
                             <Text className="text-xs font-bold text-[#0F172A] mb-1.5">
-                                Date (AAAA-MM-JJ)
+                                Date (JJ/MM/AAAA)
                             </Text>
                             <TextInput
                                 value={dateTrajet}
-                                onChangeText={setDateTrajet}
-                                placeholder="2026-12-03"
-                                className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3.5 py-3 text-[15px] text-[#0F172A]"
+                                onChangeText={(text) => setDateTrajet(formaterSaisieDateFR(text))}
+                                placeholder="11/12/2026"
+                                placeholderTextColor="#94A3B8"
+                                keyboardType="numbers-and-punctuation"
+                                maxLength={10}
+                                className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3.5 py-3 text-[15px] text-[#0F172A]"
                             />
                         </View>
-                        <View className="flex-1">
+                        <View className="flex-1 min-w-0">
                             <Text className="text-xs font-bold text-[#0F172A] mb-1.5">
                                 Heure (HH:MM)
                             </Text>
-                            <View className="flex-row items-center bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3.5 py-3 gap-2">
+                            <View className="w-full flex-row items-center bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3.5 py-3 gap-2">
                                 <Clock color="#64748B" size={16} strokeWidth={2} />
                                 <TextInput
                                     value={heureTrajet}
@@ -263,8 +307,8 @@ export default function ProposerScreen() {
                                 key={nb}
                                 onPress={() => setPlaces(nb)}
                                 className={`flex-1 py-3 rounded-xl border items-center flex-row justify-center gap-1.5 ${places === nb
-                                        ? 'bg-[#DCFCE7] border-[#15803D]'
-                                        : 'bg-[#F8FAFC] border-[#E2E8F0]'
+                                    ? 'bg-[#DCFCE7] border-[#15803D]'
+                                    : 'bg-[#F8FAFC] border-[#E2E8F0]'
                                     }`}
                             >
                                 <Users
