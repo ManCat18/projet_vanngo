@@ -97,10 +97,15 @@ router.put('/:id', (req, res) => {
 router.delete('/:id', (req, res) => {
     const vehiculeId = req.params.id;
 
-    const query = 'DELETE FROM vehicules WHERE id = ?';
+    const query = 'DELETE FROM vehicules WHERE id_vehicules = ?';
     db.query(query, [vehiculeId], (err, result) => {
         if (err) {
             console.error(err);
+            if (err.code === 'ER_ROW_IS_REFERENCED_2') {
+                return res.status(409).json({
+                    error: 'Ce véhicule est lié à un trajet existant et ne peut pas être supprimé.',
+                });
+            }
             return res.status(500).json({ error: 'Erreur lors de la suppression du véhicule.' });
         }
         if (result.affectedRows === 0) {
