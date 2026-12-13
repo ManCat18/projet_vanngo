@@ -95,4 +95,21 @@ router.get('/utilisateur/:id', (req, res) => {
     });
 });
 
+router.delete('/:id', (req, res) => {
+    const idReservation = req.params.id;
+
+    const query = `DELETE FROM reservation WHERE id_reservation = ?`;
+
+    db.query(query, [idReservation], (err, result) => {
+        if (err) {
+            console.error(err);
+            return res.status(500).json({ error: 'Erreur lors de la suppression de la réservation.' });
+        }
+        if (result.affectedRows === 0) {
+            return res.status(404).json({ error: 'Réservation non trouvée.' });
+        }
+        res.status(200).json({ message: 'Réservation supprimée avec succès !' });
+    });
+});
+
 module.exports = router;

@@ -125,4 +125,21 @@ router.get('/', (req, res) => {
     });
 });
 
+router.delete('/:id', (req, res) => {
+    const idOffre = req.params.id;
+
+    const query = `DELETE FROM offre WHERE id_offre = ?`;
+
+    db.query(query, [idOffre], (err, result) => {
+        if (err) {
+            console.error(err);
+            return res.status(500).json({ error: 'Erreur lors de la suppression de l\'offre.' });
+        }
+        if (result.affectedRows === 0) {
+            return res.status(404).json({ error: 'Offre non trouvée.' });
+        }
+        res.status(200).json({ message: 'Offre supprimée avec succès !' });
+    });
+});
+
 module.exports = router;
