@@ -16,13 +16,18 @@ function getOffreId(offre: any): number | null {
 
 function formaterHeureDepart(rawDate: string): string {
     if (!rawDate) return '--:--';
-    const normalized = rawDate.includes('T') ? rawDate : rawDate.replace(' ', 'T');
-    const parsed = new Date(normalized);
-    if (!Number.isNaN(parsed.getTime())) {
-        return parsed.toLocaleTimeString('fr-FR', {
-            hour: '2-digit',
-            minute: '2-digit',
-        });
+
+    const naiveMatch = rawDate.trim().match(/^\d{4}-\d{2}-\d{2}[T\s](\d{2}:\d{2})(?::\d{2})?(?:\.\d+)?$/);
+    if (naiveMatch) {
+        return naiveMatch[1];
+    }
+    if (rawDate.endsWith('Z') || rawDate.endsWith('+00:00')) {
+        const d = new Date(rawDate);
+        if (!Number.isNaN(d.getTime())) {
+            const h = String(d.getUTCHours()).padStart(2, '0');
+            const m = String(d.getUTCMinutes()).padStart(2, '0');
+            return `${h}:${m}`;
+        }
     }
     const timeMatch = rawDate.match(/(\d{2}:\d{2})/);
     return timeMatch ? timeMatch[1] : '--:--';
@@ -37,6 +42,8 @@ export function OffreCard({ offre, onReserver, disabled = false }: OffreCardProp
     const placesRestantes = Number(offre.place_disponible ?? 0);
     const dernierePlace = placesRestantes === 1;
     const plusDePlace = placesRestantes <= 0 || offreId === null;
+
+    
 
     return (
         <View className="bg-white border border-[#E2E8F0] rounded-2xl p-4 mb-3">
