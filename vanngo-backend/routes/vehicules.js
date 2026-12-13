@@ -81,7 +81,7 @@ router.put('/:id', (req, res) => {
         return res.status(400).json({ error: 'Veuillez remplir tous les champs obligatoires du véhicule.' });
     }
 
-    const query = 'UPDATE vehicules SET marque = ?, modele = ?, motorisation = ?, consommation = ? WHERE id = ?';
+    const query = 'UPDATE vehicules SET marque = ?, modele = ?, motorisation = ?, consommation = ? WHERE id_vehicules = ?';
     db.query(query, [marque, modele, motorisation, consommation || null, vehiculeId], (err, result) => {
         if (err) {
             console.error(err);
