@@ -73,4 +73,41 @@ router.get('/utilisateur/:id', (req, res) => {
     });
 });
 
+router.put('/:id', (req, res) => {
+    const vehiculeId = req.params.id;
+    const { marque, modele, motorisation, consommation } = req.body;
+
+    if (!marque || !modele || !motorisation) {
+        return res.status(400).json({ error: 'Veuillez remplir tous les champs obligatoires du véhicule.' });
+    }
+
+    const query = 'UPDATE vehicules SET marque = ?, modele = ?, motorisation = ?, consommation = ? WHERE id = ?';
+    db.query(query, [marque, modele, motorisation, consommation || null, vehiculeId], (err, result) => {
+        if (err) {
+            console.error(err);
+            return res.status(500).json({ error: 'Erreur lors de la modification du véhicule.' });
+        }
+        if (result.affectedRows === 0) {
+            return res.status(404).json({ error: 'Véhicule non trouvé.' });
+        }
+        res.status(200).json({ message: 'Véhicule modifié avec succès !' });
+    });
+});
+
+router.delete('/:id', (req, res) => {
+    const vehiculeId = req.params.id;
+
+    const query = 'DELETE FROM vehicules WHERE id = ?';
+    db.query(query, [vehiculeId], (err, result) => {
+        if (err) {
+            console.error(err);
+            return res.status(500).json({ error: 'Erreur lors de la suppression du véhicule.' });
+        }
+        if (result.affectedRows === 0) {
+            return res.status(404).json({ error: 'Véhicule non trouvé.' });
+        }
+        res.status(200).json({ message: 'Véhicule supprimé avec succès !' });
+    });
+});
+
 module.exports = router;
