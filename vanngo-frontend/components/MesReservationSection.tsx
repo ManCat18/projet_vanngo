@@ -5,10 +5,118 @@ import { useFocusEffect } from 'expo-router';
 import { useAuth } from '../context/AuthContext';
 import { reservationsService, historiqueService } from '../services/api';
 
+interface Coordonnees {
+    lat: number;
+    lon: number;
+}
+
 function getReservationId(resa: any): number | null {
     const raw = resa?.id_reservation ?? resa?.id ?? resa?.reservation_id;
     const num = Number(raw);
     return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+function nettoyerRequeteLieu(lieu: string): string {
+    return lieu
+        .replace(/\s+-\s+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+async function tenterGeocodage(requete: string): Promise<Coordonnees | null> {
+    if (!requete) return null;
+
+    try {
+        const resBan = await fetch(
+            `https://api-adresse.data.gouv.fr/search/?q=${encodeURIComponent(requete)}&limit=1`
+        );
+        if (resBan.ok) {
+            const dataBan = await resBan.json();
+            const coords = dataBan?.features?.[0]?.geometry?.coordinates;
+            if (Array.isArray(coords) && coords.length === 2) {
+                return { lon: Number(coords[0]), lat: Number(coords[1]) };
+            }
+        }
+    } catch {
+        // Repli vers Nominatim
+    }
+
+    try {
+        const resOsm = await fetch(
+            `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(requete)}`,
+            {
+                headers: {
+                    'User-Agent': 'VannGo-App/1.0',
+                },
+            }
+        );
+        if (resOsm.ok) {
+            const dataOsm = await resOsm.json();
+            if (Array.isArray(dataOsm) && dataOsm.length > 0) {
+                return {
+                    lat: Number(dataOsm[0].lat),
+                    lon: Number(dataOsm[0].lon),
+                };
+            }
+        }
+    } catch {
+        return null;
+    }
+
+    return null;
+}
+
+async function geocoderLieu(lieu: string): Promise<Coordonnees | null> {
+    const brut = lieu.trim();
+    if (!brut) return null;
+
+    const nettoye = nettoyerRequeteLieu(brut);
+    const candidats = Array.from(
+        new Set([
+            brut,
+            nettoye,
+            `${nettoye}, Vannes`,
+            `${nettoye}, Vannes, France`,
+        ])
+    );
+
+    for (const candidat of candidats) {
+        const coords = await tenterGeocodage(candidat);
+        if (coords) return coords;
+    }
+
+    return null;
+}
+
+async function calculerDistanceReelleKm(lieuDepart?: string, lieuArrivee?: string): Promise<number> {
+    if (!lieuDepart?.trim() || !lieuArrivee?.trim()) {
+        throw new Error('Lieu de départ ou d’arrivée manquant pour le calcul de distance.');
+    }
+
+    const [origine, destination] = await Promise.all([
+        geocoderLieu(lieuDepart),
+        geocoderLieu(lieuArrivee),
+    ]);
+
+    if (!origine || !destination) {
+        throw new Error('Impossible de géocoder le point de départ ou d’arrivée.');
+    }
+
+    const urlOsrm = `https://router.project-osrm.org/route/v1/driving/${origine.lon},${origine.lat};${destination.lon},${destination.lat}?overview=false`;
+    const resRoute = await fetch(urlOsrm);
+
+    if (!resRoute.ok) {
+        throw new Error('Erreur lors du calcul d’itinéraire routier.');
+    }
+
+    const dataRoute = await resRoute.json();
+    const distanceMetres = dataRoute?.routes?.[0]?.distance;
+
+    if (typeof distanceMetres !== 'number' || !Number.isFinite(distanceMetres)) {
+        throw new Error('Distance routière introuvable.');
+    }
+
+    return Number((distanceMetres / 1000).toFixed(1));
 }
 
 export function MesReservationsSection() {
@@ -47,88 +155,6 @@ export function MesReservationsSection() {
         }, [chargerReservations])
     );
 
-    interface Coordonnees {
-        lat: number;
-        lon: number;
-    }
-
-    async function geocoderLieu(lieu: string): Promise<Coordonnees | null> {
-        const requete = lieu.trim();
-        if (!requete) return null;
-
-        // 1. Essai via l'API Adresse (France / Bretagne / Vannes)
-        try {
-            const resBan = await fetch(
-                `https://api-adresse.data.gouv.fr/search/?q=${encodeURIComponent(requete)}&limit=1`
-            );
-            if (resBan.ok) {
-                const dataBan = await resBan.json();
-                const coords = dataBan?.features?.[0]?.geometry?.coordinates;
-                if (Array.isArray(coords) && coords.length === 2) {
-                    return { lon: Number(coords[0]), lat: Number(coords[1]) };
-                }
-            }
-        } catch {
-            // Repli vers Nominatim si besoin
-        }
-
-        // 2. Repli via Nominatim (OpenStreetMap)
-        try {
-            const resOsm = await fetch(
-                `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(requete)}`,
-                {
-                    headers: {
-                        'User-Agent': "VannGo-App/1.0",
-                    },
-                }
-            );
-            if (resOsm.ok) {
-                const dataOsm = await resOsm.json();
-                if (Array.isArray(dataOsm) && dataOsm.length > 0) {
-                    return {
-                        lat: Number(dataOsm[0].lat),
-                        lon: Number(dataOsm[0].lon),
-                    };
-                }
-            }
-        } catch {
-            return null;
-        }
-
-        return null;
-    }
-
-    async function calculerDistanceReelleKm(lieuDepart?: string, lieuArrivee?: string): Promise<number> {
-        if (!lieuDepart?.trim() || !lieuArrivee?.trim()) {
-            throw new Error('Lieu de départ ou d’arrivée manquant pour le calcul de distance.');
-        }
-
-        const [origine, destination] = await Promise.all([
-            geocoderLieu(lieuDepart),
-            geocoderLieu(lieuArrivee),
-        ]);
-
-        if (!origine || !destination) {
-            throw new Error('Impossible de géocoder le point de départ ou d’arrivée.');
-        }
-
-        const urlOsrm = `https://router.project-osrm.org/route/v1/driving/${origine.lon},${origine.lat};${destination.lon},${destination.lat}?overview=false`;
-        const resRoute = await fetch(urlOsrm);
-
-        if (!resRoute.ok) {
-            throw new Error('Erreur lors du calcul d’itinéraire routier.');
-        }
-
-        const dataRoute = await resRoute.json();
-        const distanceMetres = dataRoute?.routes?.[0]?.distance;
-
-        if (typeof distanceMetres !== 'number' || !Number.isFinite(distanceMetres)) {
-            throw new Error('Distance routière introuvable.');
-        }
-
-        return Number((distanceMetres / 1000).toFixed(1));
-    }
-
     const validerTrajetRealise = async (resa: any) => {
         const idReservation = getReservationId(resa);
         if (!idReservation) return;
@@ -165,7 +191,7 @@ export function MesReservationsSection() {
             );
         }
     };
-    
+
     if (!userId) return null;
 
     return (
