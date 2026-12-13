@@ -39,40 +39,62 @@ function getVehiculeId(v: any): number | null {
     return Number.isFinite(num) && num > 0 ? num : null;
 }
 
-// Convertit "JJ/MM/AAAA" -> "AAAA-MM-JJ" pour l'API / MySQL
-function formatDateToISO(dateFr: string): string {
+function pad2(n: number): string {
+    return String(n).padStart(2, '0');
+}
+
+// Convertit un objet Date en "JJ/MM/AAAA" en fuseau local
+function formatDateToFR(dateInput: Date): string {
+    return `${pad2(dateInput.getDate())}/${pad2(dateInput.getMonth() + 1)}/${dateInput.getFullYear()}`;
+}
+
+// Convertit un objet Date en "AAAA-MM-JJ" en fuseau local
+function formatDateToISO(dateInput: Date): string {
+    return `${dateInput.getFullYear()}-${pad2(dateInput.getMonth() + 1)}-${pad2(dateInput.getDate())}`;
+}
+
+// Convertit un objet Date en "HH:MM" en fuseau local
+function formatTimeToHM(dateInput: Date): string {
+    return `${pad2(dateInput.getHours())}:${pad2(dateInput.getMinutes())}`;
+}
+
+// Parse une chaîne "JJ/MM/AAAA" vers un Date local (sans décalage UTC)
+function parseDateFRToLocalDate(dateFr: string, baseTime?: Date): Date | null {
     const match = dateFr.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-    if (!match) return dateFr.trim();
-    const [, jour, mois, annee] = match;
-    return `${annee}-${mois}-${jour}`;
-}
-
-function formatDateToISODirect(d: Date): string {
-    const annee = String(d.getFullYear());
-    const mois = String(d.getMonth() + 1).padStart(2, '0');
-    const jour = String(d.getDate()).padStart(2, '0');
-    return `${annee}-${mois}-${jour}`;
-}
-
-// Convertit "AAAA-MM-JJ" (ou objet Date) -> "JJ/MM/AAAA" pour l'affichage à l'écran
-function formatDateToFR(dateInput: string | Date): string {
-    if (dateInput instanceof Date) {
-        const jour = String(dateInput.getDate()).padStart(2, '0');
-        const mois = String(dateInput.getMonth() + 1).padStart(2, '0');
-        const annee = String(dateInput.getFullYear());
-        return `${jour}/${mois}/${annee}`;
+    if (!match) return null;
+    const jour = Number(match[1]);
+    const mois = Number(match[2]) - 1;
+    const annee = Number(match[3]);
+    const d = new Date(
+        annee,
+        mois,
+        jour,
+        baseTime ? baseTime.getHours() : 8,
+        baseTime ? baseTime.getMinutes() : 0,
+        0,
+        0
+    );
+    if (
+        d.getFullYear() !== annee ||
+        d.getMonth() !== mois ||
+        d.getDate() !== jour
+    ) {
+        return null;
     }
-
-    const clean = dateInput.trim();
-    const isoMatch = clean.match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if (isoMatch) {
-        const [, annee, mois, jour] = isoMatch;
-        return `${jour}/${mois}/${annee}`;
-    }
-    return clean;
+    return d;
 }
 
-// Formate automatiquement la saisie au format JJ/MM/AAAA
+// Parse une chaîne "HH:MM" (ou "HH:MM:SS") vers { hours, minutes }
+function parseTimeHM(timeStr: string): { hours: number; minutes: number } | null {
+    const match = timeStr.trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+    if (!match) return null;
+    const hours = Number(match[1]);
+    const minutes = Number(match[2]);
+    if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null;
+    return { hours, minutes };
+}
+
+// Formate automatiquement la saisie au format JJ/MM/AAAA (pour le fallback web)
 function formaterSaisieDateFR(text: string): string {
     const digits = text.replace(/\D/g, '').slice(0, 8);
     if (digits.length > 4) {
@@ -90,6 +112,12 @@ function getDebutJournee(): Date {
     return d;
 }
 
+function getHeureParDefaut(): Date {
+    const d = new Date();
+    d.setHours(8, 0, 0, 0);
+    return d;
+}
+
 export default function ProposerScreen() {
     const { user } = useAuth();
     const router = useRouter();
@@ -98,20 +126,55 @@ export default function ProposerScreen() {
     const [selectedVehiculeId, setSelectedVehiculeId] = useState<number | null>(null);
     const [depart, setDepart] = useState('');
     const [arrivee, setArrivee] = useState('UBS - Campus Tohannic');
+
     const [dateObj, setDateObj] = useState<Date>(() => new Date());
     const [dateTrajet, setDateTrajet] = useState<string>(() => formatDateToFR(new Date()));
-    const [heureTrajet, setHeureTrajet] = useState('08:00');
+
+    const [timeObj, setTimeObj] = useState<Date>(() => getHeureParDefaut());
+    const [heureTrajet, setHeureTrajet] = useState<string>(() => formatTimeToHM(getHeureParDefaut()));
+
     const [places, setPlaces] = useState(3);
     const [isPublishing, setIsPublishing] = useState(false);
+
     const [showDatePicker, setShowDatePicker] = useState(false);
+    const [showTimePicker, setShowTimePicker] = useState(false);
 
     const onChangeDatePicker = (_event: any, selectedDate?: Date) => {
         if (Platform.OS === 'android') {
             setShowDatePicker(false);
         }
         if (selectedDate) {
-            setDateObj(selectedDate);
-            setDateTrajet(formatDateToFR(selectedDate));
+            const nextDate = new Date(
+                selectedDate.getFullYear(),
+                selectedDate.getMonth(),
+                selectedDate.getDate(),
+                timeObj.getHours(),
+                timeObj.getMinutes(),
+                0,
+                0
+            );
+            setDateObj(nextDate);
+            setDateTrajet(formatDateToFR(nextDate));
+        }
+    };
+
+    const onChangeTimePicker = (_event: any, selectedTime?: Date) => {
+        if (Platform.OS === 'android') {
+            setShowTimePicker(false);
+        }
+        if (selectedTime) {
+            const nextTime = new Date(
+                dateObj.getFullYear(),
+                dateObj.getMonth(),
+                dateObj.getDate(),
+                selectedTime.getHours(),
+                selectedTime.getMinutes(),
+                0,
+                0
+            );
+            setTimeObj(nextTime);
+            setDateObj(nextTime);
+            setHeureTrajet(formatTimeToHM(nextTime));
         }
     };
 
@@ -158,13 +221,31 @@ export default function ProposerScreen() {
             return;
         }
 
-        const dateIso = dateTrajet.trim() ? formatDateToISO(dateTrajet) : formatDateToISODirect(dateObj);
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) {
-            Alert.alert('Date invalide', 'Saisis une date valide au format JJ/MM/AAAA.');
+        const parsedDate = parseDateFRToLocalDate(dateTrajet, timeObj);
+        if (!parsedDate) {
+            Alert.alert('Date invalide', 'Saisis ou sélectionne une date valide au format JJ/MM/AAAA.');
             return;
         }
 
-        const dateHeureSql = `${dateIso} ${heureTrajet.trim()}:00`;
+        const parsedTime = parseTimeHM(heureTrajet);
+        if (!parsedTime) {
+            Alert.alert('Heure invalide', 'Saisis ou sélectionne une heure valide au format HH:MM.');
+            return;
+        }
+
+        const dateLocaleFinale = new Date(
+            parsedDate.getFullYear(),
+            parsedDate.getMonth(),
+            parsedDate.getDate(),
+            parsedTime.hours,
+            parsedTime.minutes,
+            0,
+            0
+        );
+
+        const dateIso = formatDateToISO(dateLocaleFinale);
+        const heureSql = `${pad2(dateLocaleFinale.getHours())}:${pad2(dateLocaleFinale.getMinutes())}:00`;
+        const dateHeureSql = `${dateIso} ${heureSql}`;
 
         setIsPublishing(true);
         try {
@@ -329,6 +410,7 @@ export default function ProposerScreen() {
 
                         {/* Date et Heure */}
                         <View className="flex-row gap-3 mb-4">
+                            {/* Date */}
                             <View className="flex-1 min-w-0">
                                 <Text className="text-xs font-bold text-[#0F172A] mb-1.5">
                                     Date (JJ/MM/AAAA)
@@ -354,7 +436,7 @@ export default function ProposerScreen() {
                                                 {dateTrajet || formatDateToFR(dateObj)}
                                             </Text>
                                             <Text className="text-xs font-bold text-[#15803D]">
-                                                Calendrier
+                                                Date
                                             </Text>
                                         </TouchableOpacity>
 
@@ -412,19 +494,94 @@ export default function ProposerScreen() {
                                     </>
                                 )}
                             </View>
+
+                            {/* Heure */}
                             <View className="flex-1 min-w-0">
                                 <Text className="text-xs font-bold text-[#0F172A] mb-1.5">
                                     Heure (HH:MM)
                                 </Text>
-                                <View className="w-full flex-row items-center bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3.5 py-3 gap-2">
-                                    <Clock color="#64748B" size={16} strokeWidth={2} />
-                                    <TextInput
-                                        value={heureTrajet}
-                                        onChangeText={setHeureTrajet}
-                                        placeholder="08:00"
-                                        className="flex-1 text-[15px] text-[#0F172A] p-0"
-                                    />
-                                </View>
+
+                                {Platform.OS === 'web' ? (
+                                    <View className="w-full flex-row items-center bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3.5 py-3 gap-2">
+                                        <Clock color="#64748B" size={16} strokeWidth={2} />
+                                        <TextInput
+                                            value={heureTrajet}
+                                            onChangeText={setHeureTrajet}
+                                            placeholder="08:00"
+                                            className="flex-1 text-[15px] text-[#0F172A] p-0"
+                                        />
+                                    </View>
+                                ) : (
+                                    <>
+                                        <TouchableOpacity
+                                            onPress={() => setShowTimePicker(true)}
+                                            activeOpacity={0.8}
+                                            className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3.5 py-3 flex-row items-center justify-between gap-2"
+                                        >
+                                            <View className="flex-row items-center gap-2">
+                                                <Clock color="#64748B" size={16} strokeWidth={2} />
+                                                <Text className="text-[15px] text-[#0F172A]">
+                                                    {heureTrajet || formatTimeToHM(timeObj)}
+                                                </Text>
+                                            </View>
+                                            <Text className="text-xs font-bold text-[#15803D]">
+                                                Heure
+                                            </Text>
+                                        </TouchableOpacity>
+
+                                        {Platform.OS === 'android' && showTimePicker && (
+                                            <DateTimePicker
+                                                value={timeObj}
+                                                mode="time"
+                                                is24Hour
+                                                display="default"
+                                                locale="fr-FR"
+                                                onChange={onChangeTimePicker}
+                                            />
+                                        )}
+
+                                        {Platform.OS === 'ios' && (
+                                            <Modal
+                                                visible={showTimePicker}
+                                                transparent
+                                                animationType="fade"
+                                                onRequestClose={() => setShowTimePicker(false)}
+                                            >
+                                                <View className="flex-1 bg-black/45 justify-center px-5">
+                                                    <View className="bg-white border border-[#E2E8F0] rounded-2xl p-4">
+                                                        <Text className="text-sm font-extrabold text-[#0F172A] mb-2">
+                                                            Choisir une heure
+                                                        </Text>
+
+                                                        <DateTimePicker
+                                                            value={timeObj}
+                                                            mode="time"
+                                                            is24Hour
+                                                            display="spinner"
+                                                            themeVariant="light"
+                                                            textColor="#0F172A"
+                                                            locale="fr-FR"
+                                                            onChange={onChangeTimePicker}
+                                                            style={{ backgroundColor: '#FFFFFF' }}
+                                                        />
+
+                                                        <TouchableOpacity
+                                                            onPress={() => {
+                                                                setHeureTrajet(formatTimeToHM(timeObj));
+                                                                setShowTimePicker(false);
+                                                            }}
+                                                            className="mt-3 bg-[#15803D] py-3 rounded-xl items-center"
+                                                        >
+                                                            <Text className="text-white font-bold text-sm">
+                                                                Valider l'heure
+                                                            </Text>
+                                                        </TouchableOpacity>
+                                                    </View>
+                                                </View>
+                                            </Modal>
+                                        )}
+                                    </>
+                                )}
                             </View>
                         </View>
 
