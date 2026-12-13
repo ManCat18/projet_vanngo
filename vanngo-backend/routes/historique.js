@@ -98,7 +98,7 @@ router.post('/', (req, res) => {
 
             const updateResaQuery = `
                 UPDATE reservation
-                SET statut = 'effectuee'
+                SET statut = ?
                 WHERE id_reservation = ?
             `;
 
@@ -111,7 +111,7 @@ router.post('/', (req, res) => {
                     message: 'Trajet enregistré et bilan carbone calculé avec succès !',
                     historiqueId: result.insertId,
                     co2_economise_kg: co2Economise,
-                    statut: 'effectuee'
+                    statut: 'validee'
                 });
             });
         });
