@@ -111,6 +111,7 @@ router.get('/', (req, res) => {
         JOIN utilisateur u ON o.conducteur_id = u.id_utilisateur
         JOIN vehicules v ON o.vehicules_id_vehicules = v.id_vehicules
         WHERE o.date_heure_depart >= NOW() AND o.place_disponible > 0
+        ORder BY o.date_heure_depart ASC
     `;
 
     const fullQuery = `SELECT ${query}`;
