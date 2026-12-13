@@ -44,7 +44,7 @@ export default function TabLayout() {
           title: 'Proposer',
           tabBarIcon: () => (
             <View className="w-10 h-10 rounded-xl bg-[#0F172A] items-center justify-center -mt-1">
-              <Plus color="#FFFFFF" size={22} strokeWidth={2.5} />
+              <Plus color="#FFFFFF" size={22} strokeWidth={2} />
             </View>
           ),
         }}
