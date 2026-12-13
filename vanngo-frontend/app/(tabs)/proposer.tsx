@@ -6,7 +6,10 @@ import {
     TouchableOpacity,
     ScrollView,
     Alert,
+    KeyboardAvoidingView,
+    Platform,
 } from 'react-native';
+import DateTimePicker from '@react-native-community/datetimepicker';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
     MapPin,
@@ -29,11 +32,24 @@ const LIEUX_FREQUENTS = [
     'P+R Ouest',
 ];
 
+function getVehiculeId(v: any): number | null {
+    const raw = v?.id_vehicules ?? v?.id ?? v?.vehicule_id;
+    const num = Number(raw);
+    return Number.isFinite(num) && num > 0 ? num : null;
+}
+
 // Convertit "JJ/MM/AAAA" -> "AAAA-MM-JJ" pour l'API / MySQL
 function formatDateToISO(dateFr: string): string {
     const match = dateFr.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
     if (!match) return dateFr.trim();
     const [, jour, mois, annee] = match;
+    return `${annee}-${mois}-${jour}`;
+}
+
+function formatDateToISODirect(d: Date): string {
+    const annee = String(d.getFullYear());
+    const mois = String(d.getMonth() + 1).padStart(2, '0');
+    const jour = String(d.getDate()).padStart(2, '0');
     return `${annee}-${mois}-${jour}`;
 }
 
@@ -76,22 +92,47 @@ export default function ProposerScreen() {
     const [depart, setDepart] = useState('');
     const [arrivee, setArrivee] = useState('UBS - Campus Tohannic');
     const [dateTrajet, setDateTrajet] = useState(() => formatDateToFR(new Date()));
+    const [dateObj, setDateObj] = useState(new Date());
     const [heureTrajet, setHeureTrajet] = useState('08:00');
     const [places, setPlaces] = useState(3);
+    const [isPublishing, setIsPublishing] = useState(false);
+    const [showDatePicker, setShowDatePicker] = useState(false);
+
+    const onChangeDatePicker = (_event: any, selectedDate?: Date) => {
+        if (Platform.OS === 'android') {
+            setShowDatePicker(false);
+        }
+        if (selectedDate) {
+            setDateObj(selectedDate);
+            setDateTrajet(formatDateToFR(selectedDate));
+        }
+    };
+
+    const userId = user?.id_utilisateur ?? (user as any)?.id;
 
     const chargerVehicules = useCallback(async () => {
-        if (!user) return;
+        if (!userId) return;
         try {
-            const res = await vehiculesService.getByUser(user.id_utilisateur);
-            const liste: Vehicule[] = res.data || [];
+            const res = await vehiculesService.getByUser(userId);
+            const liste: Vehicule[] = Array.isArray(res?.data)
+                ? res.data
+                : Array.isArray(res?.data?.data)
+                    ? res.data.data
+                    : [];
             setVehicules(liste);
+
             if (liste.length > 0) {
-                setSelectedVehiculeId(liste[0].id_vehicules);
+                setSelectedVehiculeId((prev) => {
+                    const prevExists = liste.some((item) => getVehiculeId(item) === prev);
+                    return prevExists ? prev : getVehiculeId(liste[0]);
+                });
+            } else {
+                setSelectedVehiculeId(null);
             }
         } catch (error) {
             console.error('Erreur chargement véhicules :', error);
         }
-    }, [user]);
+    }, [userId]);
 
     useEffect(() => {
         chargerVehicules();
@@ -100,13 +141,13 @@ export default function ProposerScreen() {
     const listeVehicules = Array.isArray(vehicules) ? vehicules : [];
 
     const handlePublier = async () => {
-        if (!user) return;
+        if (!user || isPublishing) return;
         if (!depart.trim() || !arrivee.trim()) {
             Alert.alert('Champs requis', 'Renseigne le lieu de départ et la destination.');
             return;
         }
-        if (!selectedVehiculeId && vehicules.length > 0) {
-            Alert.alert('Véhicule requis', 'Sélectionne un véhicule pour ce trajet.');
+        if (listeVehicules.length === 0 || selectedVehiculeId === null) {
+            Alert.alert('Véhicule requis', 'Ajoute ou sélectionne un véhicule pour ce trajet.');
             return;
         }
 
@@ -118,10 +159,11 @@ export default function ProposerScreen() {
 
         const dateHeureSql = `${dateIso} ${heureTrajet.trim()}:00`;
 
+        setIsPublishing(true);
         try {
             await offresService.publier({
-                conducteur_id: user.id_utilisateur,
-                vehicules_id_vehicules: selectedVehiculeId || 1,
+                conducteur_id: userId,
+                vehicules_id_vehicules: selectedVehiculeId,
                 lieu_depart: depart.trim(),
                 lieu_arrivee: arrivee.trim(),
                 date_heure_depart: dateHeureSql,
@@ -131,214 +173,266 @@ export default function ProposerScreen() {
             Alert.alert('Offre publiée !', 'Ton trajet est maintenant visible par la communauté UBS.');
             setDepart('');
             router.push('/(tabs)');
-        } catch (e) {
+        } catch (e: any) {
+            console.error('Erreur publication offre :', e?.response?.data || e);
             Alert.alert(
                 'Erreur',
+                e?.response?.data?.message ||
                 'Impossible de publier le trajet. Vérifie que tu as enregistré un véhicule dans ton profil.'
             );
+        } finally {
+            setIsPublishing(false);
         }
     };
 
     return (
-        <SafeAreaView className="flex-1 bg-[#F8FAFC]">
-            <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 40 }}>
-                {/* En-tête avec Logotype */}
-                <View className="mb-5">
-                    <Logo variant="light" size="sm" />
-                </View>
-
-                <Text className="text-[11px] font-bold uppercase tracking-wider text-[#15803D] mb-1">
-                    PARTAGER UN TRAJET
-                </Text>
-                <Text className="text-[24px] font-extrabold text-[#0F172A] mb-5">
-                    Proposer un covoiturage
-                </Text>
-
-                {/* Sélection du véhicule */}
-                <Text className="text-xs font-bold text-[#0F172A] mb-2">
-                    Véhicule utilisé
-                </Text>
-                {vehicules.length === 0 ? (
-                    <TouchableOpacity
-                        onPress={() => router.push('/(tabs)/profil')}
-                        className="bg-[#DCFCE7] border border-[#15803D] rounded-2xl p-4 mb-5 flex-row items-center justify-between"
-                    >
-                        <View className="flex-1 pr-3">
-                            <Text className="text-[#15803D] font-bold text-sm">
-                                Aucun véhicule enregistré
-                            </Text>
-                            <Text className="text-[#0F172A] text-xs mt-0.5">
-                                Ajoute ta voiture dans ton profil pour calculer les économies de CO₂.
-                            </Text>
-                        </View>
-                        <Text className="text-[#15803D] font-extrabold text-xs">
-                            Ajouter →
-                        </Text>
-                    </TouchableOpacity>
-                ) : (
-                    <ScrollView
-                        horizontal
-                        showsHorizontalScrollIndicator={false}
-                        className="mb-5"
-                    >
-                        {listeVehicules.map((v, index) => {
-                            const isSelected = selectedVehiculeId === v.id_vehicules;
-                            return (
-                                <TouchableOpacity
-                                    key={v?.id_vehicules != null ? String(v.id_vehicules) : `vehicule-${index}`}
-                                    onPress={() => setSelectedVehiculeId(v.id_vehicules)}
-                                    className={`mr-3 px-4 py-3 rounded-2xl border flex-row items-center gap-2.5 ${isSelected
-                                        ? 'bg-[#DCFCE7] border-[#15803D]'
-                                        : 'bg-white border-[#E2E8F0]'
-                                        }`}
-                                >
-                                    <Car
-                                        color={isSelected ? '#15803D' : '#64748B'}
-                                        size={18}
-                                        strokeWidth={2}
-                                    />
-                                    <View>
-                                        <Text
-                                            className={`font-bold text-sm ${isSelected ? 'text-[#15803D]' : 'text-[#0F172A]'
-                                                }`}
-                                        >
-                                            {v.marque} {v.modele}
-                                        </Text>
-                                        <Text className="text-[11px] text-[#64748B] capitalize">
-                                            {v.motorisation}
-                                        </Text>
-                                    </View>
-                                </TouchableOpacity>
-                            );
-                        })}
-                    </ScrollView>
-                )}
-
-                {/* Formulaire Itinéraire & Horaire */}
-                <View className="bg-white border border-[#E2E8F0] rounded-2xl p-5 mb-5">
-                    {/* Départ */}
-                    <Text className="text-xs font-bold text-[#0F172A] mb-1.5">
-                        Point de départ
-                    </Text>
-                    <View className="flex-row items-center bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3.5 py-3 mb-2 gap-2.5">
-                        <MapPin color="#15803D" size={18} strokeWidth={2} />
-                        <TextInput
-                            placeholder="Ex : Kercado, Gare Vannes, Auray..."
-                            placeholderTextColor="#94A3B8"
-                            value={depart}
-                            onChangeText={setDepart}
-                            className="flex-1 text-[15px] text-[#0F172A] p-0"
-                        />
+        <SafeAreaView className="flex-1 bg-[#F8FAFC]" edges={['top']}>
+            <KeyboardAvoidingView
+                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                className="flex-1"
+            >
+                <ScrollView
+                    contentContainerStyle={{ padding: 20, paddingBottom: 110 }}
+                    keyboardShouldPersistTaps="handled"
+                    showsVerticalScrollIndicator={false}
+                >
+                    {/* En-tête avec Logotype */}
+                    <View className="mb-5">
+                        <Logo variant="light" size="sm" />
                     </View>
 
-                    {/* Raccourcis rapides */}
-                    <ScrollView
-                        horizontal
-                        showsHorizontalScrollIndicator={false}
-                        className="mb-4"
-                    >
-                        {LIEUX_FREQUENTS.map((lieu) => (
-                            <TouchableOpacity
-                                key={lieu}
-                                onPress={() => setDepart(lieu)}
-                                className="mr-2 bg-[#F8FAFC] border border-[#E2E8F0] px-2.5 py-1 rounded-lg"
-                            >
-                                <Text className="text-[11px] font-medium text-[#64748B]">
-                                    {lieu}
+                    <Text className="text-[11px] font-bold uppercase tracking-wider text-[#15803D] mb-1">
+                        PARTAGER UN TRAJET
+                    </Text>
+                    <Text className="text-[24px] font-extrabold text-[#0F172A] mb-5">
+                        Proposer un covoiturage
+                    </Text>
+
+                    {/* Sélection du véhicule */}
+                    <Text className="text-xs font-bold text-[#0F172A] mb-2">
+                        Véhicule utilisé ({listeVehicules.length})
+                    </Text>
+                    {listeVehicules.length === 0 ? (
+                        <TouchableOpacity
+                            onPress={() => router.push('/(tabs)/profil')}
+                            className="bg-[#DCFCE7] border border-[#15803D] rounded-2xl p-4 mb-5 flex-row items-center justify-between"
+                        >
+                            <View className="flex-1 pr-3">
+                                <Text className="text-[#15803D] font-bold text-sm">
+                                    Aucun véhicule enregistré
                                 </Text>
-                            </TouchableOpacity>
-                        ))}
-                    </ScrollView>
-
-                    {/* Destination */}
-                    <Text className="text-xs font-bold text-[#0F172A] mb-1.5">
-                        Destination
-                    </Text>
-                    <View className="flex-row items-center bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3.5 py-3 mb-4 gap-2.5">
-                        <MapPin color="#0F172A" size={18} strokeWidth={2} />
-                        <TextInput
-                            placeholder="UBS - Campus Tohannic"
-                            placeholderTextColor="#94A3B8"
-                            value={arrivee}
-                            onChangeText={setArrivee}
-                            className="flex-1 text-[15px] text-[#0F172A] p-0"
-                        />
-                    </View>
-
-                    {/* Date et Heure */}
-                    <View className="flex-row gap-3 mb-4">
-                        <View className="flex-1 min-w-0">
-                            <Text className="text-xs font-bold text-[#0F172A] mb-1.5">
-                                Date (JJ/MM/AAAA)
+                                <Text className="text-[#0F172A] text-xs mt-0.5">
+                                    Ajoute ta voiture dans ton profil pour calculer les économies de CO₂.
+                                </Text>
+                            </View>
+                            <Text className="text-[#15803D] font-extrabold text-xs">
+                                Ajouter →
                             </Text>
+                        </TouchableOpacity>
+                    ) : (
+                        <ScrollView
+                            horizontal
+                            showsHorizontalScrollIndicator={false}
+                            className="mb-5"
+                        >
+                            {listeVehicules.map((v, index) => {
+                                const vId = getVehiculeId(v);
+                                const isSelected = vId !== null && selectedVehiculeId === vId;
+                                return (
+                                    <TouchableOpacity
+                                        key={vId != null ? String(vId) : `vehicule-${index}`}
+                                        onPress={() => setSelectedVehiculeId(vId)}
+                                        className={`mr-3 px-4 py-3 rounded-2xl border flex-row items-center gap-2.5 ${isSelected
+                                            ? 'bg-[#DCFCE7] border-[#15803D]'
+                                            : 'bg-white border-[#E2E8F0]'
+                                            }`}
+                                    >
+                                        <Car
+                                            color={isSelected ? '#15803D' : '#64748B'}
+                                            size={18}
+                                            strokeWidth={2}
+                                        />
+                                        <View>
+                                            <Text
+                                                className={`font-bold text-sm ${isSelected ? 'text-[#15803D]' : 'text-[#0F172A]'
+                                                    }`}
+                                            >
+                                                {(v.marque || '').toUpperCase()} {(v.modele || '').toUpperCase()}
+                                            </Text>
+                                            <Text className="text-[11px] text-[#64748B] capitalize">
+                                                {v.motorisation}
+                                            </Text>
+                                        </View>
+                                    </TouchableOpacity>
+                                );
+                            })}
+                        </ScrollView>
+                    )}
+
+                    {/* Formulaire Itinéraire & Horaire */}
+                    <View className="bg-white border border-[#E2E8F0] rounded-2xl p-5 mb-5">
+                        {/* Départ */}
+                        <Text className="text-xs font-bold text-[#0F172A] mb-1.5">
+                            Point de départ
+                        </Text>
+                        <View className="flex-row items-center bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3.5 py-3 mb-2 gap-2.5">
+                            <MapPin color="#15803D" size={18} strokeWidth={2} />
                             <TextInput
-                                value={dateTrajet}
-                                onChangeText={(text) => setDateTrajet(formaterSaisieDateFR(text))}
-                                placeholder="11/12/2026"
+                                placeholder="Ex : Kercado, Gare Vannes, Auray..."
                                 placeholderTextColor="#94A3B8"
-                                keyboardType="numbers-and-punctuation"
-                                maxLength={10}
-                                className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3.5 py-3 text-[15px] text-[#0F172A]"
+                                value={depart}
+                                onChangeText={setDepart}
+                                className="flex-1 text-[15px] text-[#0F172A] p-0"
                             />
                         </View>
-                        <View className="flex-1 min-w-0">
-                            <Text className="text-xs font-bold text-[#0F172A] mb-1.5">
-                                Heure (HH:MM)
-                            </Text>
-                            <View className="w-full flex-row items-center bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3.5 py-3 gap-2">
-                                <Clock color="#64748B" size={16} strokeWidth={2} />
-                                <TextInput
-                                    value={heureTrajet}
-                                    onChangeText={setHeureTrajet}
-                                    placeholder="08:00"
-                                    className="flex-1 text-[15px] text-[#0F172A] p-0"
-                                />
+
+                        {/* Raccourcis rapides */}
+                        <ScrollView
+                            horizontal
+                            showsHorizontalScrollIndicator={false}
+                            className="mb-4"
+                        >
+                            {LIEUX_FREQUENTS.map((lieu) => (
+                                <TouchableOpacity
+                                    key={lieu}
+                                    onPress={() => setDepart(lieu)}
+                                    className="mr-2 bg-[#F8FAFC] border border-[#E2E8F0] px-2.5 py-1 rounded-lg"
+                                >
+                                    <Text className="text-[11px] font-medium text-[#64748B]">
+                                        {lieu}
+                                    </Text>
+                                </TouchableOpacity>
+                            ))}
+                        </ScrollView>
+
+                        {/* Destination */}
+                        <Text className="text-xs font-bold text-[#0F172A] mb-1.5">
+                            Destination
+                        </Text>
+                        <View className="flex-row items-center bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3.5 py-3 mb-4 gap-2.5">
+                            <MapPin color="#0F172A" size={18} strokeWidth={2} />
+                            <TextInput
+                                placeholder="UBS - Campus Tohannic"
+                                placeholderTextColor="#94A3B8"
+                                value={arrivee}
+                                onChangeText={setArrivee}
+                                className="flex-1 text-[15px] text-[#0F172A] p-0"
+                            />
+                        </View>
+
+                        {/* Date et Heure */}
+                        <View className="flex-row gap-3 mb-4">
+                            <View className="flex-1 min-w-0">
+                                <Text className="text-xs font-bold text-[#0F172A] mb-1.5">
+                                    Date (JJ/MM/AAAA)
+                                </Text>
+
+                                {Platform.OS === 'web' ? (
+                                    <TextInput
+                                        value={dateTrajet}
+                                        onChangeText={(text) => setDateTrajet(formaterSaisieDateFR(text))}
+                                        placeholder="13/12/2026"
+                                        placeholderTextColor="#94A3B8"
+                                        maxLength={10}
+                                        className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3.5 py-3 text-[15px] text-[#0F172A]"
+                                    />
+                                ) : (
+                                    <>
+                                        <TouchableOpacity
+                                            onPress={() => setShowDatePicker(true)}
+                                            activeOpacity={0.8}
+                                            className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3.5 py-3 flex-row items-center justify-between"
+                                        >
+                                            <Text className="text-[15px] text-[#0F172A]">
+                                                {dateTrajet || formatDateToFR(dateObj)}
+                                            </Text>
+                                            <Text className="text-xs font-bold text-[#15803D]">
+                                                Calendrier
+                                            </Text>
+                                        </TouchableOpacity>
+
+                                        {showDatePicker && (
+                                            <DateTimePicker
+                                                value={dateObj}
+                                                mode="date"
+                                                display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                                                locale="fr-FR"
+                                                minimumDate={new Date()}
+                                                onChange={onChangeDatePicker}
+                                            />
+                                        )}
+
+                                        {Platform.OS === 'ios' && showDatePicker && (
+                                            <TouchableOpacity
+                                                onPress={() => setShowDatePicker(false)}
+                                                className="mt-1.5 self-end bg-[#E7F5EE] px-3 py-1 rounded-lg"
+                                            >
+                                                <Text className="text-xs font-bold text-[#15803D]">Valider la date</Text>
+                                            </TouchableOpacity>
+                                        )}
+                                    </>
+                                )}
                             </View>
+                            <View className="flex-1 min-w-0">
+                                <Text className="text-xs font-bold text-[#0F172A] mb-1.5">
+                                    Heure (HH:MM)
+                                </Text>
+                                <View className="w-full flex-row items-center bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3.5 py-3 gap-2">
+                                    <Clock color="#64748B" size={16} strokeWidth={2} />
+                                    <TextInput
+                                        value={heureTrajet}
+                                        onChangeText={setHeureTrajet}
+                                        placeholder="08:00"
+                                        className="flex-1 text-[15px] text-[#0F172A] p-0"
+                                    />
+                                </View>
+                            </View>
+                        </View>
+
+                        {/* Sélecteur de places disponibles (1 à 4) */}
+                        <Text className="text-xs font-bold text-[#0F172A] mb-2">
+                            Places disponibles
+                        </Text>
+                        <View className="flex-row gap-2.5">
+                            {[1, 2, 3, 4].map((nb) => (
+                                <TouchableOpacity
+                                    key={nb}
+                                    onPress={() => setPlaces(nb)}
+                                    className={`flex-1 py-3 rounded-xl border items-center flex-row justify-center gap-1.5 ${places === nb
+                                        ? 'bg-[#DCFCE7] border-[#15803D]'
+                                        : 'bg-[#F8FAFC] border-[#E2E8F0]'
+                                        }`}
+                                >
+                                    <Users
+                                        color={places === nb ? '#15803D' : '#64748B'}
+                                        size={15}
+                                        strokeWidth={2}
+                                    />
+                                    <Text
+                                        className={`font-extrabold text-sm ${places === nb ? 'text-[#15803D]' : 'text-[#0F172A]'
+                                            }`}
+                                    >
+                                        {nb}
+                                    </Text>
+                                </TouchableOpacity>
+                            ))}
                         </View>
                     </View>
 
-                    {/* Sélecteur de places disponibles (1 à 4) */}
-                    <Text className="text-xs font-bold text-[#0F172A] mb-2">
-                        Places disponibles
-                    </Text>
-                    <View className="flex-row gap-2.5">
-                        {[1, 2, 3, 4].map((nb) => (
-                            <TouchableOpacity
-                                key={nb}
-                                onPress={() => setPlaces(nb)}
-                                className={`flex-1 py-3 rounded-xl border items-center flex-row justify-center gap-1.5 ${places === nb
-                                    ? 'bg-[#DCFCE7] border-[#15803D]'
-                                    : 'bg-[#F8FAFC] border-[#E2E8F0]'
-                                    }`}
-                            >
-                                <Users
-                                    color={places === nb ? '#15803D' : '#64748B'}
-                                    size={15}
-                                    strokeWidth={2}
-                                />
-                                <Text
-                                    className={`font-extrabold text-sm ${places === nb ? 'text-[#15803D]' : 'text-[#0F172A]'
-                                        }`}
-                                >
-                                    {nb}
-                                </Text>
-                            </TouchableOpacity>
-                        ))}
-                    </View>
-                </View>
-
-                {/* Bouton de publication Bleu Nuit */}
-                <TouchableOpacity
-                    onPress={handlePublier}
-                    activeOpacity={0.85}
-                    className="bg-[#0F172A] py-4 rounded-xl flex-row items-center justify-center gap-2"
-                >
-                    <PlusCircle color="#FFFFFF" size={18} strokeWidth={2.2} />
-                    <Text className="text-white font-bold text-[15px]">
-                        Publier le trajet
-                    </Text>
-                </TouchableOpacity>
-            </ScrollView>
+                    {/* Bouton de publication Bleu Nuit */}
+                    <TouchableOpacity
+                        onPress={handlePublier}
+                        activeOpacity={0.85}
+                        disabled={isPublishing}
+                        className="bg-[#0F172A] py-4 rounded-xl flex-row items-center justify-center gap-2"
+                    >
+                        <PlusCircle color="#FFFFFF" size={18} strokeWidth={2.2} />
+                        <Text className="text-white font-bold text-[15px]">
+                            {isPublishing ? 'Publication...' : 'Publier le trajet'}
+                        </Text>
+                    </TouchableOpacity>
+                </ScrollView>
+            </KeyboardAvoidingView>
         </SafeAreaView>
     );
 }

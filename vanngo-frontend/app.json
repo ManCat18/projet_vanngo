@@ -34,7 +34,8 @@
           "backgroundColor": "#ffffff"
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      "@react-native-community/datetimepicker"
     ],
     "experiments": {
       "typedRoutes": true
@@ -54,6 +55,7 @@
     },
     "updates": {
       "url": "https://u.expo.dev/0257ac5e-a2f8-4829-84af-6d92272208d4"
-    }
+    },
+    "owner": "manoncat18s-team"
   }
 }

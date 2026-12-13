@@ -5,17 +5,38 @@ import { Offre } from '../types';
 interface OffreCardProps {
     offre: Offre;
     onReserver: (idOffre: number) => void;
+    disabled?: boolean;
 }
 
-export function OffreCard({ offre, onReserver }: OffreCardProps) {
-    const heure = new Date(offre.date_heure_depart).toLocaleTimeString('fr-FR', {
-        hour: '2-digit',
-        minute: '2-digit',
-    });
+function getOffreId(offre: any): number | null {
+    const raw = offre?.id_offre ?? offre?.id ?? offre?.offres_id_offres;
+    const num = Number(raw);
+    return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+function formaterHeureDepart(rawDate: string): string {
+    if (!rawDate) return '--:--';
+    const normalized = rawDate.includes('T') ? rawDate : rawDate.replace(' ', 'T');
+    const parsed = new Date(normalized);
+    if (!Number.isNaN(parsed.getTime())) {
+        return parsed.toLocaleTimeString('fr-FR', {
+            hour: '2-digit',
+            minute: '2-digit',
+        });
+    }
+    const timeMatch = rawDate.match(/(\d{2}:\d{2})/);
+    return timeMatch ? timeMatch[1] : '--:--';
+}
+
+export function OffreCard({ offre, onReserver, disabled = false }: OffreCardProps) {
+    const heure = formaterHeureDepart(offre.date_heure_depart);
+    const offreId = getOffreId(offre);
 
     // Génération des initiales (ex: "Louis" + "Martin" -> "LM")
     const initiales = `${offre.prenom?.[0] || ''}${offre.nom?.[0] || ''}`.toUpperCase();
-    const dernierePlace = offre.place_disponible === 1;
+    const placesRestantes = Number(offre.place_disponible ?? 0);
+    const dernierePlace = placesRestantes === 1;
+    const plusDePlace = placesRestantes <= 0 || offreId === null;
 
     return (
         <View className="bg-white border border-[#E2E8F0] rounded-2xl p-4 mb-3">
@@ -47,20 +68,30 @@ export function OffreCard({ offre, onReserver }: OffreCardProps) {
             {/* Ligne inférieure : Places disponibles (couleur sémantique si 1 place) + Bouton Réserver */}
             <View className="flex-row items-center justify-between mt-3.5 pt-3 border-t border-[#E2E8F0]">
                 <Text
-                    className={`text-xs font-semibold ${dernierePlace ? 'text-[#D97706]' : 'text-[#64748B]'
+                    className={`text-xs font-semibold ${plusDePlace
+                            ? 'text-[#DC2626]'
+                            : dernierePlace
+                                ? 'text-[#D97706]'
+                                : 'text-[#64748B]'
                         }`}
                 >
-                    {dernierePlace
-                        ? '⚠️ Dernière place disponible'
-                        : `${offre.place_disponible} places disponibles`}
+                    {plusDePlace
+                        ? 'Complet'
+                        : dernierePlace
+                            ? '⚠️ Dernière place disponible'
+                            : `${placesRestantes} places disponibles`}
                 </Text>
 
                 <TouchableOpacity
-                    onPress={() => onReserver(offre.id_offre)}
+                    onPress={() => offreId !== null && onReserver(offreId)}
+                    disabled={plusDePlace || disabled}
                     activeOpacity={0.85}
-                    className="bg-[#15803D] px-4 py-2 rounded-xl"
+                    className={`px-4 py-2 rounded-xl ${plusDePlace || disabled ? 'bg-[#94A3B8]' : 'bg-[#15803D]'
+                        }`}
                 >
-                    <Text className="text-white font-bold text-xs">Réserver</Text>
+                    <Text className="text-white font-bold text-xs">
+                        {plusDePlace ? 'Complet' : 'Réserver'}
+                    </Text>
                 </TouchableOpacity>
             </View>
         </View>

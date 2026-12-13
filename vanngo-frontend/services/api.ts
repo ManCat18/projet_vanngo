@@ -58,4 +58,5 @@ export const vehiculesService = {
         consommation: number;
     }) => api.post('/vehicules', data),
     modifier: (idVehicule: number, data: any) => api.put(`/vehicules/${idVehicule}`, data),
+    supprimer: (idVehicule: number) => api.delete(`/vehicules/${idVehicule}`),
 };

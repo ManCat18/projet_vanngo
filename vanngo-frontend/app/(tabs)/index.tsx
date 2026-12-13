@@ -21,13 +21,21 @@ export default function AccueilScreen() {
   const [arrivee, setArrivee] = useState('UBS - Campus Tohannic');
   const [offres, setOffres] = useState<Offre[]>([]);
   const [refreshing, setRefreshing] = useState(false);
+  const [reservingId, setReservingId] = useState<number | null>(null);
+
+  const userId = user?.id_utilisateur ?? (user as any)?.id;
 
   const chargerOffres = useCallback(async () => {
     try {
       const res = await offresService.getAll();
-      setOffres(res.data || []);
+      const data = Array.isArray(res?.data)
+        ? res.data
+        : Array.isArray(res?.data?.data)
+          ? res.data.data
+          : [];
+      setOffres(data);
     } catch (e) {
-      console.error(e);
+      console.error('Erreur chargement offres :', e);
     } finally {
       setRefreshing(false);
     }
@@ -45,9 +53,15 @@ export default function AccueilScreen() {
   const lancerRecherche = async () => {
     try {
       const maintenant = new Date().toISOString().slice(0, 19).replace('T', ' ');
-      const res = await offresService.rechercher(depart, arrivee, maintenant);
-      setOffres(res.data || []);
+      const res = await offresService.rechercher(depart.trim(), arrivee.trim(), maintenant);
+      const data = Array.isArray(res?.data)
+        ? res.data
+        : Array.isArray(res?.data?.data)
+          ? res.data.data
+          : [];
+      setOffres(data);
     } catch (e) {
+      console.error('Erreur recherche offres :', e);
       Alert.alert('Erreur', 'Impossible de filtrer les trajets.');
     }
   };
@@ -59,17 +73,29 @@ export default function AccueilScreen() {
   };
 
   const handleReserver = async (idOffre: number) => {
-    if (!user) return;
+    if (!userId) {
+      Alert.alert('Connexion requise', 'Reconnecte-toi pour effectuer une réservation.');
+      return;
+    }
+    if (!idOffre || reservingId === idOffre) return;
+
+    setReservingId(idOffre);
     try {
-      await reservationsService.reserver(idOffre, user.id_utilisateur);
+      await reservationsService.reserver(idOffre, userId);
       Alert.alert('Réservation confirmée', 'Ta place est réservée !');
-      chargerOffres();
-    } catch (e) {
-      Alert.alert('Erreur', 'Réservation impossible.');
+      await chargerOffres();
+    } catch (e: any) {
+      console.error('Erreur réservation :', e?.response?.data || e);
+      const messageServeur =
+        e?.response?.data?.error ||
+        e?.response?.data?.message ||
+        'Réservation impossible.';
+      Alert.alert('Erreur', messageServeur);
+    } finally {
+      setReservingId(null);
     }
   };
 
-  // Formatage dynamique : "AUJOURD'HUI · MERCREDI 2 DÉCEMBRE"
   const dateAujourdhui = new Date()
     .toLocaleDateString('fr-FR', {
       weekday: 'long',
@@ -84,9 +110,10 @@ export default function AccueilScreen() {
     <SafeAreaView className="flex-1 bg-[#F8FAFC]">
       <FlatList
         data={offres}
-        keyExtractor={(item, index) =>
-          item?.id_offre != null ? String(item.id_offre) : `offre-${index}`
-        }
+        keyExtractor={(item, index) => {
+          const rawId = (item as any)?.id_offre ?? (item as any)?.id;
+          return rawId != null ? String(rawId) : `offre-${index}`;
+        }}
         contentContainerStyle={{ padding: 20, paddingBottom: 40 }}
         refreshControl={
           <RefreshControl
@@ -145,7 +172,11 @@ export default function AccueilScreen() {
           </View>
         }
         renderItem={({ item, index }) => (
-          <OffreCard offre={item} onReserver={handleReserver} key={item.id_offre?.toString() || `offre-${index}`} />
+          <OffreCard
+            offre={item}
+            onReserver={handleReserver}
+            key={String((item as any)?.id_offre ?? (item as any)?.id ?? `offre-${index}`)}
+          />
         )}
         ListEmptyComponent={
           <View className="bg-white border border-[#E2E8F0] rounded-2xl p-6 items-center mt-2">
