@@ -55,6 +55,8 @@ export function HeroSearchCard({
                             <TextInput
                                 value={depart}
                                 onChangeText={onChangeDepart}
+                                onSubmitEditing={onRechercher}
+                                returnKeyType="search"
                                 placeholder="Ex : Kercado, Vannes centre..."
                                 placeholderTextColor="#94A3B8"
                                 className="text-[15px] font-medium text-[#0F172A] p-0 mt-0.5"
@@ -68,6 +70,8 @@ export function HeroSearchCard({
                             <TextInput
                                 value={arrivee}
                                 onChangeText={onChangeArrivee}
+                                onSubmitEditing={onRechercher}
+                                returnKeyType="search"
                                 placeholder="UBS - Campus Tohannic"
                                 placeholderTextColor="#94A3B8"
                                 className="text-[15px] font-medium text-[#0F172A] p-0 mt-0.5"

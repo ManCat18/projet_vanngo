@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { View, Text, TouchableOpacity, Alert, ActivityIndicator } from 'react-native';
-import { Clock, CheckCircle, Leaf, RefreshCw } from 'lucide-react-native';
+import { Clock, CheckCircle, Leaf, RefreshCw, Trash2 } from 'lucide-react-native';
 import { useFocusEffect } from 'expo-router';
 import { useAuth } from '../context/AuthContext';
 import { reservationsService, historiqueService } from '../services/api';
@@ -166,6 +166,7 @@ export function MesReservationsSection() {
     const [reservations, setReservations] = useState<any[]>([]);
     const [loading, setLoading] = useState(false);
     const [validatingId, setValidatingId] = useState<number | null>(null);
+    const [deletingId, setDeletingId] = useState<number | null>(null);
 
     const userId = user?.id_utilisateur ?? (user as any)?.id;
     const listeReservations = Array.isArray(reservations) ? reservations : [];
@@ -200,7 +201,7 @@ export function MesReservationsSection() {
 
     const validerTrajetRealise = async (resa: any) => {
         const idReservation = getReservationId(resa);
-        if (!idReservation || validatingId !== null) return;
+        if (!idReservation || validatingId !== null || deletingId !== null) return;
 
         setValidatingId(idReservation);
         try {
@@ -211,14 +212,14 @@ export function MesReservationsSection() {
 
             await historiqueService.creer({
                 reservation_id_reservation: idReservation,
-                distance_km: distanceReelleKm
+                distance_km: distanceReelleKm,
             });
 
             setReservations((prev) =>
                 prev.map((item) => {
                     const itemId = getReservationId(item);
                     return itemId === idReservation
-                        ? { ...item, statut: 'validee' }
+                        ? { ...item, statut: 'effectuee' }
                         : item;
                 })
             );
@@ -237,6 +238,47 @@ export function MesReservationsSection() {
             setValidatingId(null);
         }
     };
+
+    function supprimerReservation(resa: any) {
+        const idReservation = getReservationId(resa);
+        if (!idReservation || deletingId !== null || validatingId !== null) return;
+
+        Alert.alert(
+            'Confirmer la suppression',
+            'Es-tu sûr de vouloir supprimer cette réservation ?',
+            [
+                {
+                    text: 'Annuler',
+                    style: 'cancel',
+                },
+                {
+                    text: 'Supprimer',
+                    style: 'destructive',
+                    onPress: async () => {
+                        setDeletingId(idReservation);
+                        try {
+                            await reservationsService.supprimer(idReservation);
+                            setReservations((prev) =>
+                                prev.filter((item) => getReservationId(item) !== idReservation)
+                            );
+                            Alert.alert(
+                                'Réservation supprimée',
+                                'La réservation a été supprimée avec succès.'
+                            );
+                        } catch (e: any) {
+                            console.error('Erreur suppression réservation :', e?.response?.data || e);
+                            const messageErreur =
+                                e?.response?.data?.error ||
+                                'Impossible de supprimer la réservation.';
+                            Alert.alert('Erreur', messageErreur);
+                        } finally {
+                            setDeletingId(null);
+                        }
+                    },
+                },
+            ]
+        );
+    }
 
     if (!userId) return null;
 
@@ -270,6 +312,8 @@ export function MesReservationsSection() {
                     const resaId = getReservationId(resa);
                     const dejaEffectuee = estEffectuee(resa?.statut);
                     const estEnCoursValidation = resaId !== null && validatingId === resaId;
+                    const estEnCoursSuppression = resaId !== null && deletingId === resaId;
+                    const actionEnCours = estEnCoursValidation || estEnCoursSuppression;
 
                     return (
                         <View
@@ -280,15 +324,30 @@ export function MesReservationsSection() {
                                 <Text className="text-[15px] font-bold text-[#0F172A] flex-1 pr-2">
                                     {resa.lieu_depart || 'Départ'} {'>'} {resa.lieu_arrivee || 'Tohannic'}
                                 </Text>
-                                <View className="bg-[#DCFCE7] px-2.5 py-1 rounded-lg flex-row items-center gap-1">
-                                    {dejaEffectuee ? (
-                                        <CheckCircle color="#15803D" size={12} />
-                                    ) : (
-                                        <Clock color="#15803D" size={12} />
-                                    )}
-                                    <Text className="text-[#15803D] font-bold text-[11px]">
-                                        {formaterLibelleStatut(resa?.statut)}
-                                    </Text>
+                                <View className="flex-row items-center gap-2">
+                                    <View className="bg-[#DCFCE7] px-2.5 py-1 rounded-lg flex-row items-center gap-1">
+                                        {dejaEffectuee ? (
+                                            <CheckCircle color="#15803D" size={12} />
+                                        ) : (
+                                            <Clock color="#15803D" size={12} />
+                                        )}
+                                        <Text className="text-[#15803D] font-bold text-[11px]">
+                                            {formaterLibelleStatut(resa?.statut)}
+                                        </Text>
+                                    </View>
+
+                                    <TouchableOpacity
+                                        onPress={() => supprimerReservation(resa)}
+                                        disabled={actionEnCours || resaId === null}
+                                        accessibilityLabel="Supprimer la réservation"
+                                        className="bg-[#FEF2F2] border border-[#FECACA] p-2 rounded-lg"
+                                    >
+                                        {estEnCoursSuppression ? (
+                                            <ActivityIndicator size="small" color="#DC2626" />
+                                        ) : (
+                                            <Trash2 color="#DC2626" size={14} strokeWidth={2.2} />
+                                        )}
+                                    </TouchableOpacity>
                                 </View>
                             </View>
 
@@ -302,7 +361,7 @@ export function MesReservationsSection() {
                             ) : (
                                 <TouchableOpacity
                                     onPress={() => validerTrajetRealise(resa)}
-                                    disabled={estEnCoursValidation || resaId === null}
+                                    disabled={actionEnCours || resaId === null}
                                     className="mt-2 bg-[#15803D] py-2.5 rounded-xl flex-row items-center justify-center gap-1.5"
                                 >
                                     <Leaf color="#FFFFFF" size={14} strokeWidth={2.2} />

@@ -28,12 +28,14 @@ export const offresService = {
     rechercher: (depart: string, arrivee: string, heure: string) =>
         api.get('/offres/recherche', { params: { depart, arrivee, heure } }),
     publier: (data: any) => api.post('/offres', data),
+    supprimer: (idOffre: number) => api.delete(`/offres/${idOffre}`),
 };
 
 export const reservationsService = {
     reserver: (offre_id_offre: number, passager_id: number) =>
         api.post('/reservations', { offre_id_offre, passager_id }),
     getByUser: (id: number) => api.get(`/reservations/utilisateur/${id}`),
+    supprimer: (idReservation: number) => api.delete(`/reservations/${idReservation}`),
 };
 
 export const historiqueService = {

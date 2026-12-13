@@ -6,6 +6,7 @@ interface OffreCardProps {
     offre: Offre;
     onReserver: (idOffre: number) => void;
     disabled?: boolean;
+    estMonTrajet?: boolean;
 }
 
 function getOffreId(offre: any): number | null {
@@ -14,27 +15,91 @@ function getOffreId(offre: any): number | null {
     return Number.isFinite(num) && num > 0 ? num : null;
 }
 
-function formaterHeureDepart(rawDate: string): string {
-    if (!rawDate) return '--:--';
+function extraireComposantesDateHeure(rawDate: string): {
+    year: number;
+    month: number;
+    day: number;
+    hour: string;
+    minute: string;
+} | null {
+    if (!rawDate) return null;
 
-    const naiveMatch = rawDate.trim().match(/^\d{4}-\d{2}-\d{2}[T\s](\d{2}:\d{2})(?::\d{2})?(?:\.\d+)?$/);
-    if (naiveMatch) {
-        return naiveMatch[1];
+    const trimmed = rawDate.trim();
+    const match = trimmed.match(
+        /^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{2}):(\d{2})(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?$/
+    );
+
+    if (match) {
+        return {
+            year: Number(match[1]),
+            month: Number(match[2]),
+            day: Number(match[3]),
+            hour: match[4] ?? '00',
+            minute: match[5] ?? '00',
+        };
     }
-    if (rawDate.endsWith('Z') || rawDate.endsWith('+00:00')) {
-        const d = new Date(rawDate);
-        if (!Number.isNaN(d.getTime())) {
-            const h = String(d.getUTCHours()).padStart(2, '0');
-            const m = String(d.getUTCMinutes()).padStart(2, '0');
-            return `${h}:${m}`;
-        }
+
+    const parsed = new Date(trimmed);
+    if (!Number.isNaN(parsed.getTime())) {
+        const useUtc = trimmed.endsWith('Z') || trimmed.endsWith('+00:00');
+        return {
+            year: useUtc ? parsed.getUTCFullYear() : parsed.getFullYear(),
+            month: (useUtc ? parsed.getUTCMonth() : parsed.getMonth()) + 1,
+            day: useUtc ? parsed.getUTCDate() : parsed.getDate(),
+            hour: String(useUtc ? parsed.getUTCHours() : parsed.getHours()).padStart(2, '0'),
+            minute: String(useUtc ? parsed.getUTCMinutes() : parsed.getMinutes()).padStart(2, '0'),
+        };
     }
-    const timeMatch = rawDate.match(/(\d{2}:\d{2})/);
+
+    return null;
+}
+
+function formaterHeureDepart(rawDate: string): string {
+    const parts = extraireComposantesDateHeure(rawDate);
+    if (parts) {
+        return `${parts.hour}:${parts.minute}`;
+    }
+
+    const timeMatch = rawDate?.match(/(\d{2}:\d{2})/);
     return timeMatch ? timeMatch[1] : '--:--';
 }
 
-export function OffreCard({ offre, onReserver, disabled = false }: OffreCardProps) {
+function formaterDateDepart(rawDate: string): string {
+    const parts = extraireComposantesDateHeure(rawDate);
+    if (!parts) return '--/--';
+
+    // Construit la date en UTC à midi pour éviter tout décalage de jour lié au fuseau horaire
+    const dateUtcMidi = new Date(Date.UTC(parts.year, parts.month - 1, parts.day, 12, 0, 0));
+    return dateUtcMidi.toLocaleDateString('fr-FR', {
+        timeZone: 'UTC',
+        weekday: 'short',
+        day: '2-digit',
+        month: '2-digit',
+    });
+}
+
+export function comparerOffresParDateHeure(a: any, b: any): number {
+    const pa = extraireComposantesDateHeure(String(a?.date_heure_depart ?? ''));
+    const pb = extraireComposantesDateHeure(String(b?.date_heure_depart ?? ''));
+
+    if (!pa && !pb) return 0;
+    if (!pa) return 1;
+    if (!pb) return -1;
+
+    const cleA = `${String(pa.year).padStart(4, '0')}-${String(pa.month).padStart(2, '0')}-${String(pa.day).padStart(2, '0')} ${pa.hour}:${pa.minute}`;
+    const cleB = `${String(pb.year).padStart(4, '0')}-${String(pb.month).padStart(2, '0')}-${String(pb.day).padStart(2, '0')} ${pb.hour}:${pb.minute}`;
+
+    return cleA.localeCompare(cleB);
+}
+
+export function OffreCard({
+    offre,
+    onReserver,
+    disabled = false,
+    estMonTrajet = false,
+}: OffreCardProps) {
     const heure = formaterHeureDepart(offre.date_heure_depart);
+    const dateLibelle = formaterDateDepart(offre.date_heure_depart);
     const offreId = getOffreId(offre);
 
     // Génération des initiales (ex: "Louis" + "Martin" -> "LM")
@@ -42,8 +107,6 @@ export function OffreCard({ offre, onReserver, disabled = false }: OffreCardProp
     const placesRestantes = Number(offre.place_disponible ?? 0);
     const dernierePlace = placesRestantes === 1;
     const plusDePlace = placesRestantes <= 0 || offreId === null;
-
-    
 
     return (
         <View className="bg-white border border-[#E2E8F0] rounded-2xl p-4 mb-3">
@@ -69,7 +132,10 @@ export function OffreCard({ offre, onReserver, disabled = false }: OffreCardProp
                 </View>
 
                 {/* Heure de départ en 18px Bold à droite */}
-                <Text className="text-[18px] font-bold text-[#0F172A]">{heure}</Text>
+                <View className="items-end">
+                    <Text className="text-[18px] font-bold text-[#0F172A]">{heure}</Text>
+                    <Text className="text-[13px] text-[#64748B]">{dateLibelle}</Text>
+                </View>
             </View>
 
             {/* Ligne inférieure : Places disponibles (couleur sémantique si 1 place) + Bouton Réserver */}
@@ -93,11 +159,15 @@ export function OffreCard({ offre, onReserver, disabled = false }: OffreCardProp
                     onPress={() => offreId !== null && onReserver(offreId)}
                     disabled={plusDePlace || disabled}
                     activeOpacity={0.85}
-                    className={`px-4 py-2 rounded-xl ${plusDePlace || disabled ? 'bg-[#94A3B8]' : 'bg-[#15803D]'
+                    className={`px-4 py-2 rounded-xl ${plusDePlace || disabled
+                            ? 'bg-[#94A3B8]'
+                            : estMonTrajet
+                                ? 'bg-[#64748B]'
+                                : 'bg-[#15803D]'
                         }`}
                 >
                     <Text className="text-white font-bold text-xs">
-                        {plusDePlace ? 'Complet' : 'Réserver'}
+                        {plusDePlace ? 'Complet' : estMonTrajet ? 'Ton trajet' : 'Réserver'}
                     </Text>
                 </TouchableOpacity>
             </View>

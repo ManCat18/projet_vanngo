@@ -408,6 +408,25 @@ export default function ProposerScreen() {
                             />
                         </View>
 
+                        {/* Raccourcis rapides */}
+                        <ScrollView
+                            horizontal
+                            showsHorizontalScrollIndicator={false}
+                            className="mb-4"
+                        >
+                            {LIEUX_FREQUENTS.map((lieu) => (
+                                <TouchableOpacity
+                                    key={lieu}
+                                    onPress={() => setDepart(lieu)}
+                                    className="mr-2 bg-[#F8FAFC] border border-[#E2E8F0] px-2.5 py-1 rounded-lg"
+                                >
+                                    <Text className="text-[11px] font-medium text-[#64748B]">
+                                        {lieu}
+                                    </Text>
+                                </TouchableOpacity>
+                            ))}
+                        </ScrollView>
+
                         {/* Date et Heure */}
                         <View className="flex-row gap-3 mb-4">
                             {/* Date */}

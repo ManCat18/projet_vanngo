@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -12,8 +12,18 @@ import { useAuth } from '../../context/AuthContext';
 import { offresService, reservationsService } from '../../services/api';
 import { Logo } from '../../components/Logo';
 import { HeroSearchCard } from '../../components/HeroSearchCard';
-import { OffreCard } from '../../components/OffreCard';
+import { OffreCard, comparerOffresParDateHeure } from '../../components/OffreCard';
 import { Offre } from '../../types';
+
+function getConducteurId(offre: any): number | null {
+  const raw =
+    offre?.conducteur_id ??
+    offre?.utilisateur_id_utilisateur ??
+    offre?.id_conducteur ??
+    offre?.id_utilisateur;
+  const num = Number(raw);
+  return Number.isFinite(num) && num > 0 ? num : null;
+}
 
 export default function AccueilScreen() {
   const { user } = useAuth();
@@ -33,7 +43,7 @@ export default function AccueilScreen() {
         : Array.isArray(res?.data?.data)
           ? res.data.data
           : [];
-      setOffres(data);
+      setOffres([...data].sort(comparerOffresParDateHeure));
     } catch (e) {
       console.error('Erreur chargement offres :', e);
     } finally {
@@ -45,21 +55,47 @@ export default function AccueilScreen() {
     chargerOffres();
   }, [chargerOffres]);
 
+  const offresTriees = useMemo(() => {
+    const liste = Array.isArray(offres) ? offres : [];
+    return [...liste].sort(comparerOffresParDateHeure);
+  }, [offres]);
+
   const inverserTrajet = () => {
     setDepart(arrivee);
     setArrivee(depart);
   };
 
+  function normaliserTexteRecherche(valeur?: string): string {
+    return String(valeur ?? '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[-–—]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
   const lancerRecherche = async () => {
     try {
-      const maintenant = new Date().toISOString().slice(0, 19).replace('T', ' ');
-      const res = await offresService.rechercher(depart.trim(), arrivee.trim(), maintenant);
-      const data = Array.isArray(res?.data)
+      const dep = normaliserTexteRecherche(depart);
+      const arr = normaliserTexteRecherche(arrivee);
+
+      const res = await offresService.getAll();
+      const toutes = Array.isArray(res?.data)
         ? res.data
         : Array.isArray(res?.data?.data)
           ? res.data.data
           : [];
-      setOffres(data);
+
+      const filtrees = toutes.filter((o: any) => {
+        const oDep = normaliserTexteRecherche(o?.lieu_depart);
+        const oArr = normaliserTexteRecherche(o?.lieu_arrivee);
+        const matchDep = !dep || oDep.includes(dep);
+        const matchArr = !arr || oArr.includes(arr);
+        return matchDep && matchArr;
+      });
+
+      setOffres([...filtrees].sort(comparerOffresParDateHeure));
     } catch (e) {
       console.error('Erreur recherche offres :', e);
       Alert.alert('Erreur', 'Impossible de filtrer les trajets.');
@@ -77,6 +113,20 @@ export default function AccueilScreen() {
       Alert.alert('Connexion requise', 'Reconnecte-toi pour effectuer une réservation.');
       return;
     }
+
+    const offreCible = offresTriees.find(
+      (o) => Number((o as any)?.id_offre ?? (o as any)?.id) === idOffre
+    );
+    const conducteurId = getConducteurId(offreCible);
+
+    if (conducteurId !== null && conducteurId === Number(userId)) {
+      Alert.alert(
+        'Action interdite',
+        'Tu ne peux pas réserver une place sur ton propre trajet.'
+      );
+      return;
+    }
+
     if (!idOffre || reservingId === idOffre) return;
 
     setReservingId(idOffre);
@@ -109,7 +159,7 @@ export default function AccueilScreen() {
   return (
     <SafeAreaView className="flex-1 bg-[#F8FAFC]">
       <FlatList
-        data={offres}
+        data={offresTriees}
         keyExtractor={(item, index) => {
           const rawId = (item as any)?.id_offre ?? (item as any)?.id;
           return rawId != null ? String(rawId) : `offre-${index}`;
@@ -140,7 +190,7 @@ export default function AccueilScreen() {
             {/* Salutation */}
             <Text className="text-[13px] font-medium text-[#64748B]">Bonjour,</Text>
             <Text className="text-[24px] font-extrabold text-[#0F172A] mb-4">
-              {user?.prenom || 'Manon'}
+              {user?.prenom}
             </Text>
 
             {/* Carte Hero de recherche */}
@@ -171,13 +221,19 @@ export default function AccueilScreen() {
             </View>
           </View>
         }
-        renderItem={({ item, index }) => (
-          <OffreCard
-            offre={item}
-            onReserver={handleReserver}
-            key={String((item as any)?.id_offre ?? (item as any)?.id ?? `offre-${index}`)}
-          />
-        )}
+        renderItem={({ item, index }) => {
+          const estMonTrajet =
+            userId != null && getConducteurId(item) === Number(userId);
+
+          return (
+            <OffreCard
+              offre={item}
+              onReserver={handleReserver}
+              estMonTrajet={estMonTrajet}
+              key={String((item as any)?.id_offre ?? (item as any)?.id ?? `offre-${index}`)}
+            />
+          );
+        }}
         ListEmptyComponent={
           <View className="bg-white border border-[#E2E8F0] rounded-2xl p-6 items-center mt-2">
             <Text className="text-[#0F172A] font-bold text-sm mb-1">
