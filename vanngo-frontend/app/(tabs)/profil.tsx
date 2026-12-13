@@ -251,18 +251,23 @@ export default function ProfilScreen() {
 
     const handleSupprimerVehicule = (v: Vehicule) => {
         const vehiculeId = getVehiculeId(v);
-        if (vehiculeId === undefined) return;
+        if (vehiculeId === null) {
+            Alert.alert('Erreur', 'Identifiant du véhicule introuvable.');
+            return;
+        }
+
+        const nomVehicule = `${v.marque || ''} ${v.modele || ''}`.trim().toUpperCase() || 'ce véhicule';
 
         Alert.alert(
             'Supprimer le véhicule',
-            `Veux-tu vraiment supprimer ${(v.marque || '').toUpperCase()} ${(v.modele || '').toUpperCase()} ?`,
+            `Veux-tu vraiment supprimer ${nomVehicule} ?`,
             [
                 { text: 'Annuler', style: 'cancel' },
                 {
                     text: 'Supprimer',
                     style: 'destructive',
                     onPress: async () => {
-                        setDeletingId(vehiculeId);
+                        setDeletingId(vehiculeId ?? null);
                         try {
                             const serviceAny = vehiculesService as any;
                             if (typeof serviceAny.supprimer === 'function') {
@@ -271,11 +276,16 @@ export default function ProfilScreen() {
                                 await serviceAny.delete(vehiculeId);
                             } else if (typeof serviceAny.remove === 'function') {
                                 await serviceAny.remove(vehiculeId);
+                            } else {
+                                throw new Error('Méthode de suppression indisponible dans vehiculesService.');
                             }
 
                             setVehicules((prev) =>
-                                prev.filter((item) => getVehiculeId(item) !== vehiculeId)
+                                (Array.isArray(prev) ? prev : []).filter(
+                                    (item) => getVehiculeId(item) !== vehiculeId
+                                )
                             );
+
                             await chargerVehicules();
                             Alert.alert('Véhicule supprimé', 'Le véhicule a bien été retiré de ton profil.');
                         } catch (error: any) {
@@ -283,6 +293,7 @@ export default function ProfilScreen() {
                             const msg =
                                 error?.response?.data?.message ||
                                 error?.response?.data?.error ||
+                                error?.message ||
                                 'Impossible de supprimer ce véhicule (il est peut-être lié à un trajet).';
                             Alert.alert('Suppression impossible', msg);
                         } finally {

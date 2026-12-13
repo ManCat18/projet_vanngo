@@ -148,7 +148,7 @@ export function MesReservationsSection() {
                 prev.map((item) => {
                     const itemId = getReservationId(item);
                     return itemId === idReservation
-                        ? { ...item, statut: 'effectuee' }
+                        ? { ...item, statut: 'validee' }
                         : item;
                 })
             );
