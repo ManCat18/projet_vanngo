@@ -7,7 +7,8 @@ import {
     ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Leaf, Route, Car, Award, Calendar } from 'lucide-react-native';
+import { useFocusEffect } from 'expo-router';
+import { Leaf, Route, Car, Calendar } from 'lucide-react-native';
 import { useAuth } from '../../context/AuthContext';
 import { historiqueService } from '../../services/api';
 import { Logo } from '../../components/Logo';
@@ -19,30 +20,45 @@ export default function ImpactDashboardScreen() {
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
 
+    const userId = user?.id_utilisateur ?? (user as any)?.id;
+
     const chargerHistorique = useCallback(async () => {
-        if (!user) return;
+        if (!userId) {
+            setLoading(false);
+            setRefreshing(false);
+            return;
+        }
         try {
-            const res = await historiqueService.getByUser(user.id_utilisateur);
-            setHistorique(res.data || []);
+            const res = await historiqueService.getByUser(userId);
+            const data = Array.isArray(res?.data)
+                ? res.data
+                : Array.isArray(res?.data?.data)
+                    ? res.data.data
+                    : [];
+            setHistorique(data);
         } catch (error) {
             console.error('Erreur chargement historique CO2 :', error);
         } finally {
             setLoading(false);
             setRefreshing(false);
         }
-    }, [user]);
+    }, [userId]);
 
     useEffect(() => {
         chargerHistorique();
     }, [chargerHistorique]);
+
+    useFocusEffect(
+        useCallback(() => {
+            chargerHistorique();
+        }, [chargerHistorique])
+    );
 
     const onRefresh = () => {
         setRefreshing(true);
         chargerHistorique();
     };
 
-    // Calculs des indicateurs du tableau de bord
-    // app/(tabs)/impact.tsx
     const items = Array.isArray(historique) ? historique : [];
     const totalCo2 = items
         .reduce((acc, item) => acc + Number(item?.co2_economise || 0), 0)
@@ -52,14 +68,13 @@ export default function ImpactDashboardScreen() {
         .reduce((acc, item) => acc + Number(item?.distance_km || 0), 0)
         .toFixed(0);
 
-    const nbTrajets = historique.length;
-
-    // Équivalence concrète pour la communauté étudiante (1 arbre absorbe ~25 kg CO2/an)
+    const nbTrajets = items.length;
     const equivalenceArbres = (Number(totalCo2) / 25).toFixed(1);
 
     const formaterDate = (dateStr: string) => {
         if (!dateStr) return 'Trajet récent';
         const d = new Date(dateStr);
+        if (Number.isNaN(d.getTime())) return 'Trajet récent';
         return d.toLocaleDateString('fr-FR', {
             day: 'numeric',
             month: 'short',
@@ -70,7 +85,7 @@ export default function ImpactDashboardScreen() {
     return (
         <SafeAreaView className="flex-1 bg-[#F8FAFC]">
             <FlatList
-                data={Array.isArray(historique) ? historique : []}
+                data={items}
                 keyExtractor={(item, index) =>
                     item?.id_historique != null ? String(item.id_historique) : `historique-${index}`
                 }
@@ -84,12 +99,10 @@ export default function ImpactDashboardScreen() {
                 }
                 ListHeaderComponent={
                     <View className="mb-4">
-                        {/* En-tête avec Logotype */}
                         <View className="flex-row items-center justify-between mb-5">
                             <Logo variant="light" size="sm" />
                         </View>
 
-                        {/* Titre H2 (Écran) */}
                         <Text className="text-[24px] font-extrabold text-[#0F172A] mb-1">
                             Mon Impact Écologique
                         </Text>
@@ -97,7 +110,6 @@ export default function ImpactDashboardScreen() {
                             Bilan carbone de tes trajets partagés vers Tohannic
                         </Text>
 
-                        {/* Carte Hero Bilan CO2 (arrondi 24px / rounded-3xl) */}
                         <View className="bg-[#15803D] p-6 rounded-3xl mb-4 shadow-sm">
                             <View className="flex-row items-center justify-between mb-3">
                                 <Text className="text-[11px] font-bold uppercase tracking-wider text-[#DCFCE7]">
@@ -115,7 +127,6 @@ export default function ImpactDashboardScreen() {
                                 <Text className="text-[#DCFCE7] text-xl font-bold">kg</Text>
                             </View>
 
-                            {/* Bandeau d'équivalence */}
                             <View className="bg-[#0F172A]/25 px-3.5 py-2.5 rounded-xl">
                                 <Text className="text-white text-xs font-medium">
                                     🌱 Équivaut à <Text className="font-bold">{equivalenceArbres} arbre(s)</Text> préservés sur une année
@@ -123,7 +134,6 @@ export default function ImpactDashboardScreen() {
                             </View>
                         </View>
 
-                        {/* Grille des 2 KPIs secondaires (Trajets & Kilomètres) */}
                         <View className="flex-row gap-3 mb-6">
                             <View className="flex-1 bg-white border border-[#E2E8F0] rounded-2xl p-4">
                                 <View className="w-9 h-9 rounded-xl bg-[#DCFCE7] items-center justify-center mb-2.5">
@@ -150,7 +160,6 @@ export default function ImpactDashboardScreen() {
                             </View>
                         </View>
 
-                        {/* Titre H3 (Section) */}
                         <Text className="text-[18px] font-bold text-[#0F172A] mb-3">
                             Historique des trajets
                         </Text>
@@ -175,7 +184,6 @@ export default function ImpactDashboardScreen() {
                             </View>
                         </View>
 
-                        {/* Badge CO2 économisé (couleur sémantique succès) */}
                         <View className="bg-[#DCFCE7] px-3 py-1.5 rounded-xl">
                             <Text className="text-[#16A34A] font-extrabold text-xs">
                                 -{Number(item.co2_economise).toFixed(1)} kg CO₂

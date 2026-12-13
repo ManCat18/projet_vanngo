@@ -90,15 +90,29 @@ router.post('/', (req, res) => {
             VALUES (?, ?, ?, NOW())
         `;
 
-        db.query(insertQuery, [reservation_id_reservation, distance_km, co2Economise], (err, result) => {
-            if (err) {
-                console.error(err);
+        db.query(insertQuery, [reservation_id_reservation, distance_km, co2Economise], (insertErr, result) => {
+            if (insertErr) {
+                console.error(insertErr);
                 return res.status(500).json({ error: 'Erreur lors de l\'enregistrement de l\'historique.' });
             }
-            res.status(201).json({
-                message: 'Trajet enregistré et bilan carbone calculé avec succès !',
-                historiqueId: result.insertId,
-                co2_economise_kg: co2Economise
+
+            const updateResaQuery = `
+                UPDATE reservation
+                SET statut = 'effectuee'
+                WHERE id_reservation = ?
+            `;
+
+            db.query(updateResaQuery, [reservation_id_reservation], (updateErr) => {
+                if (updateErr) {
+                    console.error('Erreur mise à jour statut réservation :', updateErr);
+                }
+
+                res.status(201).json({
+                    message: 'Trajet enregistré et bilan carbone calculé avec succès !',
+                    historiqueId: result.insertId,
+                    co2_economise_kg: co2Economise,
+                    statut: 'effectuee'
+                });
             });
         });
     });

@@ -47,23 +47,125 @@ export function MesReservationsSection() {
         }, [chargerReservations])
     );
 
-    const validerTrajetRealise = async (idReservation: number | null) => {
-        if (!idReservation) return;
+    interface Coordonnees {
+        lat: number;
+        lon: number;
+    }
+
+    async function geocoderLieu(lieu: string): Promise<Coordonnees | null> {
+        const requete = lieu.trim();
+        if (!requete) return null;
+
+        // 1. Essai via l'API Adresse (France / Bretagne / Vannes)
         try {
+            const resBan = await fetch(
+                `https://api-adresse.data.gouv.fr/search/?q=${encodeURIComponent(requete)}&limit=1`
+            );
+            if (resBan.ok) {
+                const dataBan = await resBan.json();
+                const coords = dataBan?.features?.[0]?.geometry?.coordinates;
+                if (Array.isArray(coords) && coords.length === 2) {
+                    return { lon: Number(coords[0]), lat: Number(coords[1]) };
+                }
+            }
+        } catch {
+            // Repli vers Nominatim si besoin
+        }
+
+        // 2. Repli via Nominatim (OpenStreetMap)
+        try {
+            const resOsm = await fetch(
+                `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(requete)}`,
+                {
+                    headers: {
+                        'User-Agent': "VannGo-App/1.0",
+                    },
+                }
+            );
+            if (resOsm.ok) {
+                const dataOsm = await resOsm.json();
+                if (Array.isArray(dataOsm) && dataOsm.length > 0) {
+                    return {
+                        lat: Number(dataOsm[0].lat),
+                        lon: Number(dataOsm[0].lon),
+                    };
+                }
+            }
+        } catch {
+            return null;
+        }
+
+        return null;
+    }
+
+    async function calculerDistanceReelleKm(lieuDepart?: string, lieuArrivee?: string): Promise<number> {
+        if (!lieuDepart?.trim() || !lieuArrivee?.trim()) {
+            throw new Error('Lieu de départ ou d’arrivée manquant pour le calcul de distance.');
+        }
+
+        const [origine, destination] = await Promise.all([
+            geocoderLieu(lieuDepart),
+            geocoderLieu(lieuArrivee),
+        ]);
+
+        if (!origine || !destination) {
+            throw new Error('Impossible de géocoder le point de départ ou d’arrivée.');
+        }
+
+        const urlOsrm = `https://router.project-osrm.org/route/v1/driving/${origine.lon},${origine.lat};${destination.lon},${destination.lat}?overview=false`;
+        const resRoute = await fetch(urlOsrm);
+
+        if (!resRoute.ok) {
+            throw new Error('Erreur lors du calcul d’itinéraire routier.');
+        }
+
+        const dataRoute = await resRoute.json();
+        const distanceMetres = dataRoute?.routes?.[0]?.distance;
+
+        if (typeof distanceMetres !== 'number' || !Number.isFinite(distanceMetres)) {
+            throw new Error('Distance routière introuvable.');
+        }
+
+        return Number((distanceMetres / 1000).toFixed(1));
+    }
+
+    const validerTrajetRealise = async (resa: any) => {
+        const idReservation = getReservationId(resa);
+        if (!idReservation) return;
+
+        try {
+            const distanceReelleKm = await calculerDistanceReelleKm(
+                resa?.lieu_depart,
+                resa?.lieu_arrivee
+            );
+
             await historiqueService.creer({
                 reservation_id_reservation: idReservation,
-                distance_km: 15,
+                distance_km: distanceReelleKm,
             });
+
+            setReservations((prev) =>
+                prev.map((item) => {
+                    const itemId = getReservationId(item);
+                    return itemId === idReservation
+                        ? { ...item, statut: 'effectuee' }
+                        : item;
+                })
+            );
+
             Alert.alert(
                 'Trajet validé !',
-                'Ton économie de CO₂ a été ajoutée à ton tableau de bord Impact.'
+                `Distance réelle : ${distanceReelleKm} km. Ton économie de CO₂ a été ajoutée à ton tableau de bord Impact.`
             );
             await chargerReservations();
-        } catch (e) {
-            Alert.alert('Info', 'Trajet déjà comptabilisé ou erreur serveur.');
+        } catch (e: any) {
+            Alert.alert(
+                'Calcul ou validation impossible',
+                e?.message || 'Trajet déjà comptabilisé ou erreur serveur.'
+            );
         }
     };
-
+    
     if (!userId) return null;
 
     return (
@@ -112,7 +214,7 @@ export function MesReservationsSection() {
                             </View>
 
                             <TouchableOpacity
-                                onPress={() => validerTrajetRealise(resaId)}
+                                onPress={() => validerTrajetRealise(resa)}
                                 className="mt-2 bg-[#15803D] py-2.5 rounded-xl flex-row items-center justify-center gap-1.5"
                             >
                                 <Leaf color="#FFFFFF" size={14} strokeWidth={2.2} />
