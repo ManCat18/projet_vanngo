@@ -8,6 +8,7 @@ import {
     Alert,
     KeyboardAvoidingView,
     Platform,
+    Modal,
 } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -83,6 +84,12 @@ function formaterSaisieDateFR(text: string): string {
     return digits;
 }
 
+function getDebutJournee(): Date {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    return d;
+}
+
 export default function ProposerScreen() {
     const { user } = useAuth();
     const router = useRouter();
@@ -91,8 +98,8 @@ export default function ProposerScreen() {
     const [selectedVehiculeId, setSelectedVehiculeId] = useState<number | null>(null);
     const [depart, setDepart] = useState('');
     const [arrivee, setArrivee] = useState('UBS - Campus Tohannic');
-    const [dateTrajet, setDateTrajet] = useState(() => formatDateToFR(new Date()));
-    const [dateObj, setDateObj] = useState(new Date());
+    const [dateObj, setDateObj] = useState<Date>(() => new Date());
+    const [dateTrajet, setDateTrajet] = useState<string>(() => formatDateToFR(new Date()));
     const [heureTrajet, setHeureTrajet] = useState('08:00');
     const [places, setPlaces] = useState(3);
     const [isPublishing, setIsPublishing] = useState(false);
@@ -151,7 +158,7 @@ export default function ProposerScreen() {
             return;
         }
 
-        const dateIso = formatDateToISO(dateTrajet);
+        const dateIso = dateTrajet.trim() ? formatDateToISO(dateTrajet) : formatDateToISODirect(dateObj);
         if (!/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) {
             Alert.alert('Date invalide', 'Saisis une date valide au format JJ/MM/AAAA.');
             return;
@@ -351,24 +358,56 @@ export default function ProposerScreen() {
                                             </Text>
                                         </TouchableOpacity>
 
-                                        {showDatePicker && (
+                                        {Platform.OS === 'android' && showDatePicker && (
                                             <DateTimePicker
                                                 value={dateObj}
                                                 mode="date"
-                                                display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                                                display="default"
                                                 locale="fr-FR"
-                                                minimumDate={new Date()}
+                                                minimumDate={getDebutJournee()}
                                                 onChange={onChangeDatePicker}
                                             />
                                         )}
 
-                                        {Platform.OS === 'ios' && showDatePicker && (
-                                            <TouchableOpacity
-                                                onPress={() => setShowDatePicker(false)}
-                                                className="mt-1.5 self-end bg-[#E7F5EE] px-3 py-1 rounded-lg"
+                                        {Platform.OS === 'ios' && (
+                                            <Modal
+                                                visible={showDatePicker}
+                                                transparent
+                                                animationType="fade"
+                                                onRequestClose={() => setShowDatePicker(false)}
                                             >
-                                                <Text className="text-xs font-bold text-[#15803D]">Valider la date</Text>
-                                            </TouchableOpacity>
+                                                <View className="flex-1 bg-black/45 justify-center px-5">
+                                                    <View className="bg-white border border-[#E2E8F0] rounded-2xl p-4">
+                                                        <Text className="text-sm font-extrabold text-[#0F172A] mb-2">
+                                                            Choisir une date
+                                                        </Text>
+
+                                                        <DateTimePicker
+                                                            value={dateObj}
+                                                            mode="date"
+                                                            display="spinner"
+                                                            themeVariant="light"
+                                                            textColor="#0F172A"
+                                                            locale="fr-FR"
+                                                            minimumDate={getDebutJournee()}
+                                                            onChange={onChangeDatePicker}
+                                                            style={{ backgroundColor: '#FFFFFF' }}
+                                                        />
+
+                                                        <TouchableOpacity
+                                                            onPress={() => {
+                                                                setDateTrajet(formatDateToFR(dateObj));
+                                                                setShowDatePicker(false);
+                                                            }}
+                                                            className="mt-3 bg-[#15803D] py-3 rounded-xl items-center"
+                                                        >
+                                                            <Text className="text-white font-bold text-sm">
+                                                                Valider la date
+                                                            </Text>
+                                                        </TouchableOpacity>
+                                                    </View>
+                                                </View>
+                                            </Modal>
                                         )}
                                     </>
                                 )}
