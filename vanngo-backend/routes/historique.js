@@ -1,28 +1,21 @@
 /**
- * @file Module de gestion de l'historique des trajets et du bilan carbone
- * @author Manon CATTANEO
+- @file Module de gestion de l'historique des trajets et du bilan carbone
+- @author Manon CATTANEO
  */
 const express = require('express');
 const router = express.Router();
 const db = require('../db');
 
 /**
- * @description Fonction pour calculer le CO2 économisé
- * @function calculerCo2Economise
- * @param {number} distanceKm - La distance en kilomètres
- * @param {number} consommationL100 - La consommation en litres pour 100 km
- * @param {string} motorisation - Le type de motorisation (essence, diesel, hybride, electrique)
- * @param {number} nombreOccupants - Le nombre d'occupants dans le véhicule
- * @returns {number} - Le CO2 économisé en kg
- * @throws {Error} - Si la motorisation n'est pas reconnue
- * @throws {Error} - Si la distance ou la consommation est négative
- * @throws {Error} - Si le nombre d'occupants est inférieur à 1
- * @example
- * // Calcul du CO2 économisé pour un trajet de 100 km avec une consommation de 6 L/100 km, motorisation essence et 2 occupants
- * const co2Economise = calculerCo2Economise(100, 6, 'essence', 2);
+- @description Fonction pour calculer le CO2 économisé
+- @function calculerCo2Economise
+- @param {number} distanceKm - La distance en kilomètres
+- @param {number} consommationL100 - La consommation en litres pour 100 km
+- @param {string} motorisation - Le type de motorisation (essence, diesel, hybride, electrique)
+- @param {number} nombreOccupants - Le nombre d'occupants dans le véhicule
+- @returns {number} - Le CO2 économisé en kg
  */
-function calculerCo2Economise(distanceKm, consommationL100, motorisation, nombreOccupants = 2) { 
-    // Valeur par défaut de nombreOccupants à 2 si non fourni
+function calculerCo2Economise(distanceKm, consommationL100, motorisation, nombreOccupants = 2) {
     const facteursCarburant = {
         essence: 2.3,
         diesel: 2.7,
@@ -30,7 +23,7 @@ function calculerCo2Economise(distanceKm, consommationL100, motorisation, nombre
         electrique: 0.2
     };
 
-    const facteur = facteursCarburant[motorisation] || facteursCarburant.essence; // Valeur par défaut : essence
+    const facteur = facteursCarburant[motorisation] || facteursCarburant.essence;
 
     const litresConsommes = (distanceKm * consommationL100) / 100;
 
@@ -42,19 +35,8 @@ function calculerCo2Economise(distanceKm, consommationL100, motorisation, nombre
 }
 
 /**
- * @description Route pour ajouter un trajet à l'historique avec calcul de CO2
- * @function historique/ajouter
- * @param {Object} req - La requête HTTP
- * @param {Object} res - La réponse HTTP
- * @returns {Object} - La réponse JSON avec le message de succès ou d'erreur
- * @throws {Error} - Erreur interne du serveur
- * @example
- * // Ajouter un trajet à l'historique
-* {
-*   "reservation_id_reservation": 1,
-*   "distance_km": 100,
-*   "nombre_occupants": 2
-* }
+- @description Route pour ajouter un trajet à l'historique avec calcul de CO2
+- @function historique/ajouter
  */
 router.post('/', (req, res) => {
     const { reservation_id_reservation, distance_km, nombre_occupants } = req.body;
@@ -64,14 +46,14 @@ router.post('/', (req, res) => {
     }
 
     const queryInfos = `
-        v.consommation, v.motorisation 
+        SELECT v.consommation, v.motorisation 
         FROM reservation r
         JOIN offre o ON r.offre_id_offre = o.id_offre
         JOIN vehicules v ON o.vehicules_id_vehicules = v.id_vehicules
         WHERE r.id_reservation = ?
     `;
 
-    db.query(`SELECT ${queryInfos}`, [reservation_id_reservation], (err, results) => {
+    db.query(queryInfos, [reservation_id_reservation], (err, results) => {
         if (err || results.length === 0) {
             return res.status(404).json({ error: 'Impossible de récupérer les caractéristiques du véhicule pour ce trajet.' });
         }
@@ -96,22 +78,24 @@ router.post('/', (req, res) => {
                 return res.status(500).json({ error: 'Erreur lors de l\'enregistrement de l\'historique.' });
             }
 
+            const nouveauStatut = 'validee';
             const updateResaQuery = `
                 UPDATE reservation
                 SET statut = ?
                 WHERE id_reservation = ?
             `;
 
-            db.query(updateResaQuery, [reservation_id_reservation], (updateErr) => {
+            db.query(updateResaQuery, [nouveauStatut, reservation_id_reservation], (updateErr) => {
                 if (updateErr) {
                     console.error('Erreur mise à jour statut réservation :', updateErr);
+                    return res.status(500).json({ error: 'Erreur lors de la mise à jour du statut de la réservation.' });
                 }
 
                 res.status(201).json({
                     message: 'Trajet enregistré et bilan carbone calculé avec succès !',
                     historiqueId: result.insertId,
                     co2_economise_kg: co2Economise,
-                    statut: 'validee'
+                    statut: nouveauStatut
                 });
             });
         });
@@ -119,28 +103,21 @@ router.post('/', (req, res) => {
 });
 
 /**
- * @description Route pour récupérer l'historique et les statistiques d'un utilisateur
- * @function historique/utilisateur/:id
- * @param {Object} req - La requête HTTP
- * @param {Object} res - La réponse HTTP
- * @returns {Object} - La réponse JSON avec l'historique et les statistiques
- * @throws {Error} - Erreur interne du serveur
- * @example
- * // Récupérer l'historique et les statistiques d'un utilisateur
- * GET /api/historique/utilisateur/1
+- @description Route pour récupérer l'historique et les statistiques d'un utilisateur
+- @function historique/utilisateur/:id
  */
 router.get('/utilisateur/:id', (req, res) => {
     const userId = req.params.id;
 
     const query = `
-        h.*, r.id_reservation, o.lieu_depart, o.lieu_arrivee 
+        SELECT h.*, r.id_reservation, o.lieu_depart, o.lieu_arrivee 
         FROM historique h
         JOIN reservation r ON h.reservation_id_reservation = r.id_reservation
         JOIN offre o ON r.offre_id_offre = o.id_offre
         WHERE r.passager_id = ? OR o.conducteur_id = ?
     `;
 
-    db.query(`SELECT ${query}`, [userId, userId], (err, results) => {
+    db.query(query, [userId, userId], (err, results) => {
         if (err) {
             console.error(err);
             return res.status(500).json({ error: 'Erreur serveur lors de la récupération de l\'historique.' });

@@ -211,7 +211,7 @@ export function MesReservationsSection() {
 
             await historiqueService.creer({
                 reservation_id_reservation: idReservation,
-                distance_km: distanceReelleKm,
+                distance_km: distanceReelleKm
             });
 
             setReservations((prev) =>
