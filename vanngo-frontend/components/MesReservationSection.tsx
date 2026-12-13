@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { View, Text, TouchableOpacity, Alert, ActivityIndicator } from 'react-native';
-import { Clock, Leaf, RefreshCw } from 'lucide-react-native';
+import { Clock, CheckCircle, Leaf, RefreshCw } from 'lucide-react-native';
 import { useFocusEffect } from 'expo-router';
 import { useAuth } from '../context/AuthContext';
 import { reservationsService, historiqueService } from '../services/api';
@@ -10,14 +10,53 @@ interface Coordonnees {
     lon: number;
 }
 
+const VANNES_LAT = 47.6582;
+const VANNES_LON = -2.7608;
+
 function getReservationId(resa: any): number | null {
     const raw = resa?.id_reservation ?? resa?.id ?? resa?.reservation_id;
     const num = Number(raw);
     return Number.isFinite(num) && num > 0 ? num : null;
 }
 
+function normaliserStatut(statut?: string): string {
+    return (statut || 'attente')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim();
+}
+
+function estEffectuee(statut?: string): boolean {
+    const s = normaliserStatut(statut);
+    return s === 'effectuee' || s === 'validee' || s === 'terminee';
+}
+
+function formaterLibelleStatut(statut?: string): string {
+    const s = normaliserStatut(statut);
+    if (s === 'effectuee' || s === 'validee' || s === 'terminee') return 'Effectuée';
+    if (s === 'confirmee' || s === 'acceptee') return 'Confirmée';
+    if (s === 'annulee' || s === 'refusee') return 'Annulée';
+    return 'En attente';
+}
+
+function distanceVolOiseauKm(a: Coordonnees, b: Coordonnees): number {
+    const R = 6371;
+    const dLat = ((b.lat - a.lat) * Math.PI) / 180;
+    const dLon = ((b.lon - a.lon) * Math.PI) / 180;
+    const lat1 = (a.lat * Math.PI) / 180;
+    const lat2 = (b.lat * Math.PI) / 180;
+
+    const h =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+
+    return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
+
 function nettoyerRequeteLieu(lieu: string): string {
     return lieu
+        .replace(/\bUBS\b/gi, 'Universite Bretagne Sud')
         .replace(/\s+-\s+/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();
@@ -28,13 +67,16 @@ async function tenterGeocodage(requete: string): Promise<Coordonnees | null> {
 
     try {
         const resBan = await fetch(
-            `https://api-adresse.data.gouv.fr/search/?q=${encodeURIComponent(requete)}&limit=1`
+            `https://api-adresse.data.gouv.fr/search/?q=${encodeURIComponent(requete)}&lat=${VANNES_LAT}&lon=${VANNES_LON}&limit=1`
         );
         if (resBan.ok) {
             const dataBan = await resBan.json();
             const coords = dataBan?.features?.[0]?.geometry?.coordinates;
             if (Array.isArray(coords) && coords.length === 2) {
-                return { lon: Number(coords[0]), lat: Number(coords[1]) };
+                const point = { lon: Number(coords[0]), lat: Number(coords[1]) };
+                if (distanceVolOiseauKm(point, { lat: VANNES_LAT, lon: VANNES_LON }) < 150) {
+                    return point;
+                }
             }
         }
     } catch {
@@ -43,7 +85,7 @@ async function tenterGeocodage(requete: string): Promise<Coordonnees | null> {
 
     try {
         const resOsm = await fetch(
-            `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(requete)}`,
+            `https://nominatim.openstreetmap.org/search?format=json&countrycodes=fr&limit=1&q=${encodeURIComponent(requete)}`,
             {
                 headers: {
                     'User-Agent': 'VannGo-App/1.0',
@@ -73,10 +115,10 @@ async function geocoderLieu(lieu: string): Promise<Coordonnees | null> {
     const nettoye = nettoyerRequeteLieu(brut);
     const candidats = Array.from(
         new Set([
-            brut,
-            nettoye,
             `${nettoye}, Vannes`,
-            `${nettoye}, Vannes, France`,
+            `${nettoye}, 56000 Vannes`,
+            nettoye,
+            brut,
         ])
     );
 
@@ -123,6 +165,7 @@ export function MesReservationsSection() {
     const { user } = useAuth();
     const [reservations, setReservations] = useState<any[]>([]);
     const [loading, setLoading] = useState(false);
+    const [validatingId, setValidatingId] = useState<number | null>(null);
 
     const userId = user?.id_utilisateur ?? (user as any)?.id;
     const listeReservations = Array.isArray(reservations) ? reservations : [];
@@ -157,8 +200,9 @@ export function MesReservationsSection() {
 
     const validerTrajetRealise = async (resa: any) => {
         const idReservation = getReservationId(resa);
-        if (!idReservation) return;
+        if (!idReservation || validatingId !== null) return;
 
+        setValidatingId(idReservation);
         try {
             const distanceReelleKm = await calculerDistanceReelleKm(
                 resa?.lieu_depart,
@@ -174,7 +218,7 @@ export function MesReservationsSection() {
                 prev.map((item) => {
                     const itemId = getReservationId(item);
                     return itemId === idReservation
-                        ? { ...item, statut: 'validee' }
+                        ? { ...item, statut: 'effectuee' }
                         : item;
                 })
             );
@@ -189,6 +233,8 @@ export function MesReservationsSection() {
                 'Calcul ou validation impossible',
                 e?.message || 'Trajet déjà comptabilisé ou erreur serveur.'
             );
+        } finally {
+            setValidatingId(null);
         }
     };
 
@@ -222,6 +268,9 @@ export function MesReservationsSection() {
             ) : (
                 listeReservations.map((resa, index) => {
                     const resaId = getReservationId(resa);
+                    const dejaEffectuee = estEffectuee(resa?.statut);
+                    const estEnCoursValidation = resaId !== null && validatingId === resaId;
+
                     return (
                         <View
                             key={resaId != null ? String(resaId) : `reservation-${index}`}
@@ -232,22 +281,38 @@ export function MesReservationsSection() {
                                     {resa.lieu_depart || 'Départ'} {'>'} {resa.lieu_arrivee || 'Tohannic'}
                                 </Text>
                                 <View className="bg-[#DCFCE7] px-2.5 py-1 rounded-lg flex-row items-center gap-1">
-                                    <Clock color="#15803D" size={12} />
-                                    <Text className="text-[#15803D] font-bold text-[11px] capitalize">
-                                        {resa.statut || 'Confirmée'}
+                                    {dejaEffectuee ? (
+                                        <CheckCircle color="#15803D" size={12} />
+                                    ) : (
+                                        <Clock color="#15803D" size={12} />
+                                    )}
+                                    <Text className="text-[#15803D] font-bold text-[11px]">
+                                        {formaterLibelleStatut(resa?.statut)}
                                     </Text>
                                 </View>
                             </View>
 
-                            <TouchableOpacity
-                                onPress={() => validerTrajetRealise(resa)}
-                                className="mt-2 bg-[#15803D] py-2.5 rounded-xl flex-row items-center justify-center gap-1.5"
-                            >
-                                <Leaf color="#FFFFFF" size={14} strokeWidth={2.2} />
-                                <Text className="text-white font-bold text-xs">
-                                    Marquer comme effectué (+CO₂)
-                                </Text>
-                            </TouchableOpacity>
+                            {dejaEffectuee ? (
+                                <View className="mt-2 bg-[#F8FAFC] border border-[#E2E8F0] py-2.5 rounded-xl flex-row items-center justify-center gap-1.5">
+                                    <CheckCircle color="#15803D" size={14} strokeWidth={2.2} />
+                                    <Text className="text-[#15803D] font-bold text-xs">
+                                        Trajet effectué et comptabilisé
+                                    </Text>
+                                </View>
+                            ) : (
+                                <TouchableOpacity
+                                    onPress={() => validerTrajetRealise(resa)}
+                                    disabled={estEnCoursValidation || resaId === null}
+                                    className="mt-2 bg-[#15803D] py-2.5 rounded-xl flex-row items-center justify-center gap-1.5"
+                                >
+                                    <Leaf color="#FFFFFF" size={14} strokeWidth={2.2} />
+                                    <Text className="text-white font-bold text-xs">
+                                        {estEnCoursValidation
+                                            ? 'Calcul et validation...'
+                                            : 'Marquer comme effectué (+CO₂)'}
+                                    </Text>
+                                </TouchableOpacity>
+                            )}
                         </View>
                     );
                 })
