@@ -147,12 +147,14 @@ router.delete('/:id', (req, res) => {
                                     message: 'Réservation supprimée avec succès et place libérée !',
                                     id_reservation: idReservation,
                                     id_offre: idOffre,
+                                    statut: 'annulee',
                                 });
                             }
                         );
                     } else {
                         return res.status(200).json({
                             message: 'Réservation supprimée avec succès !',
+                            statut: 'annulee',
                             id_reservation: idReservation,
                         });
                     }
