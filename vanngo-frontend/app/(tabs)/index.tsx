@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   RefreshControl,
 } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../../context/AuthContext';
 import { offresService, reservationsService } from '../../services/api';
@@ -156,6 +157,12 @@ export default function AccueilScreen() {
 
   const initialesUser = `${user?.prenom?.[0] || 'M'}${user?.nom?.[0] || 'C'}`.toUpperCase();
 
+  useFocusEffect(
+    useCallback(() => {
+      chargerOffres();
+    }, [chargerOffres])
+  );
+
   return (
     <SafeAreaView className="flex-1 bg-[#F8FAFC]">
       <FlatList
@@ -212,11 +219,6 @@ export default function AccueilScreen() {
                 <Text className="text-[18px] font-bold text-[#0F172A]">
                   Trajets disponibles
                 </Text>
-                <TouchableOpacity onPress={reinitialiserFiltre}>
-                  <Text className="text-xs font-bold text-[#15803D]">
-                    Tout voir
-                  </Text>
-                </TouchableOpacity>
               </View>
             </View>
           </View>
@@ -240,7 +242,7 @@ export default function AccueilScreen() {
               Aucun trajet disponible
             </Text>
             <Text className="text-[#64748B] text-xs text-center">
-              Essaie un autre point de départ ou clique sur « Tout voir ».
+              Essaie un autre point de départ.
             </Text>
           </View>
         }

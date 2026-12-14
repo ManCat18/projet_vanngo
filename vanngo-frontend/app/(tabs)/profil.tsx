@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
     View,
     Text,
@@ -30,6 +30,7 @@ import { Logo } from '../../components/Logo';
 import { TypeProfil, Vehicule } from '../../types';
 import { MesReservationsSection } from '../../components/MesReservationSection';
 import { UserAvatar } from '../../components/UserAvatar';
+import { comparerOffresParDateHeure} from '../../components/OffreCard';
 
 type Motorisation = 'essence' | 'diesel' | 'hybride' | 'electrique';
 
@@ -74,6 +75,7 @@ export default function ProfilScreen() {
     const [consommation, setConsommation] = useState(String(facteursCarburant.essence));
     const [isSavingVehicule, setIsSavingVehicule] = useState(false);
     const [deletingId, setDeletingId] = useState<number | string | null>(null);
+    const [resa, setResa] = useState<any[]>([]);
 
     const userId = user?.id_utilisateur ?? (user as any)?.id;
 

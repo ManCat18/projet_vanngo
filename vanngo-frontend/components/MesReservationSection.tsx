@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { View, Text, TouchableOpacity, Alert, ActivityIndicator } from 'react-native';
 import { Clock, CheckCircle, Leaf, RefreshCw, Trash2 } from 'lucide-react-native';
 import { useFocusEffect } from 'expo-router';
@@ -17,6 +17,17 @@ function getReservationId(resa: any): number | null {
     const raw = resa?.id_reservation ?? resa?.id ?? resa?.reservation_id;
     const num = Number(raw);
     return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+function getRawDateHeureReservation(resa: any): string {
+    return String(
+        resa?.date_heure_depart ??
+        resa?.date_depart ??
+        resa?.date_heure ??
+        resa?.date_reservation ??
+        resa?.date ??
+        ''
+    );
 }
 
 function normaliserStatut(statut?: string): string {
@@ -74,7 +85,7 @@ async function tenterGeocodage(requete: string): Promise<Coordonnees | null> {
             const coords = dataBan?.features?.[0]?.geometry?.coordinates;
             if (Array.isArray(coords) && coords.length === 2) {
                 const point = { lon: Number(coords[0]), lat: Number(coords[1]) };
-                if (distanceVolOiseauKm(point, { lat: VANNES_LAT, lon: VANNES_LON }) < 150) {
+                if (distanceVolOiseauKm(point, { lat: VANNES_LAT, lon: VANNES_LON }) < 250) {
                     return point;
                 }
             }
@@ -113,52 +124,138 @@ async function geocoderLieu(lieu: string): Promise<Coordonnees | null> {
     if (!brut) return null;
 
     const nettoye = nettoyerRequeteLieu(brut);
+    const aDejaVilleOuCodePostal =
+        /\b\d{5}\b|vannes|s[eé]n[eé]|arradon|plescop|theix|saint ave|lorient|bretagne/i.test(nettoye);
+
     const candidats = Array.from(
-        new Set([
-            `${nettoye}, Vannes`,
-            `${nettoye}, 56000 Vannes`,
-            nettoye,
-            brut,
-        ])
+        new Set(
+            aDejaVilleOuCodePostal
+                ? [nettoye, brut, `${nettoye}, France`]
+                : [`${nettoye}, 56000 Vannes`, `${nettoye}, Vannes`, nettoye, brut, `${nettoye}, France`]
+        )
     );
 
     for (const candidat of candidats) {
         const coords = await tenterGeocodage(candidat);
-        if (coords) return coords;
+        if (coords) {
+            return coords;
+        }
     }
 
     return null;
 }
 
 async function calculerDistanceReelleKm(lieuDepart?: string, lieuArrivee?: string): Promise<number> {
-    if (!lieuDepart?.trim() || !lieuArrivee?.trim()) {
+    const dep = lieuDepart?.trim();
+    const arr = lieuArrivee?.trim();
+
+    if (!dep || !arr) {
         throw new Error('Lieu de départ ou d’arrivée manquant pour le calcul de distance.');
     }
 
     const [origine, destination] = await Promise.all([
-        geocoderLieu(lieuDepart),
-        geocoderLieu(lieuArrivee),
+        geocoderLieu(dep),
+        geocoderLieu(arr),
     ]);
 
-    if (!origine || !destination) {
-        throw new Error('Impossible de géocoder le point de départ ou d’arrivée.');
+    if (!origine) {
+        throw new Error(`Impossible de géocoder le point de départ : "${dep}".`);
+    }
+    if (!destination) {
+        throw new Error(`Impossible de géocoder le point d’arrivée : "${arr}".`);
     }
 
     const urlOsrm = `https://router.project-osrm.org/route/v1/driving/${origine.lon},${origine.lat};${destination.lon},${destination.lat}?overview=false`;
     const resRoute = await fetch(urlOsrm);
 
     if (!resRoute.ok) {
-        throw new Error('Erreur lors du calcul d’itinéraire routier.');
+        throw new Error(`Erreur lors du calcul d’itinéraire routier (${resRoute.status}).`);
     }
 
     const dataRoute = await resRoute.json();
     const distanceMetres = dataRoute?.routes?.[0]?.distance;
 
     if (typeof distanceMetres !== 'number' || !Number.isFinite(distanceMetres)) {
-        throw new Error('Distance routière introuvable.');
+        throw new Error('Distance routière introuvable pour cet itinéraire.');
     }
 
     return Number((distanceMetres / 1000).toFixed(1));
+}
+
+function extraireComposantesDateHeure(rawDate: string): {
+    year: number;
+    month: number;
+    day: number;
+    hour: string;
+    minute: string;
+} | null {
+    if (!rawDate) return null;
+
+    const trimmed = rawDate.trim();
+    const match = trimmed.match(
+        /^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{2}):(\d{2})(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?$/
+    );
+
+    if (match) {
+        return {
+            year: Number(match[1]),
+            month: Number(match[2]),
+            day: Number(match[3]),
+            hour: match[4] ?? '00',
+            minute: match[5] ?? '00',
+        };
+    }
+
+    const parsed = new Date(trimmed);
+    if (!Number.isNaN(parsed.getTime())) {
+        const useUtc = trimmed.endsWith('Z') || trimmed.endsWith('+00:00');
+        return {
+            year: useUtc ? parsed.getUTCFullYear() : parsed.getFullYear(),
+            month: (useUtc ? parsed.getUTCMonth() : parsed.getMonth()) + 1,
+            day: useUtc ? parsed.getUTCDate() : parsed.getDate(),
+            hour: String(useUtc ? parsed.getUTCHours() : parsed.getHours()).padStart(2, '0'),
+            minute: String(useUtc ? parsed.getUTCMinutes() : parsed.getMinutes()).padStart(2, '0'),
+        };
+    }
+
+    return null;
+}
+
+function formaterHeureDepart(rawDate: string): string {
+    const parts = extraireComposantesDateHeure(rawDate);
+    if (parts) {
+        return `${parts.hour}:${parts.minute}`;
+    }
+
+    const timeMatch = rawDate?.match(/(\d{2}:\d{2})/);
+    return timeMatch ? timeMatch[1] : '--:--';
+}
+
+function formaterDateDepart(rawDate: string): string {
+    const parts = extraireComposantesDateHeure(rawDate);
+    if (!parts) return '--/--';
+
+    const dateUtcMidi = new Date(Date.UTC(parts.year, parts.month - 1, parts.day, 12, 0, 0));
+    return dateUtcMidi.toLocaleDateString('fr-FR', {
+        timeZone: 'UTC',
+        weekday: 'short',
+        day: '2-digit',
+        month: '2-digit',
+    });
+}
+
+function comparerReservationsParDateHeure(a: any, b: any): number {
+    const pa = extraireComposantesDateHeure(getRawDateHeureReservation(a));
+    const pb = extraireComposantesDateHeure(getRawDateHeureReservation(b));
+
+    if (!pa && !pb) return 0;
+    if (!pa) return 1;
+    if (!pb) return -1;
+
+    const cleA = `${String(pa.year).padStart(4, '0')}-${String(pa.month).padStart(2, '0')}-${String(pa.day).padStart(2, '0')} ${pa.hour}:${pa.minute}`;
+    const cleB = `${String(pb.year).padStart(4, '0')}-${String(pb.month).padStart(2, '0')}-${String(pb.day).padStart(2, '0')} ${pb.hour}:${pb.minute}`;
+
+    return cleA.localeCompare(cleB);
 }
 
 export function MesReservationsSection() {
@@ -170,6 +267,10 @@ export function MesReservationsSection() {
 
     const userId = user?.id_utilisateur ?? (user as any)?.id;
     const listeReservations = Array.isArray(reservations) ? reservations : [];
+
+    const reservationsTriees = useMemo(() => {
+        return [...listeReservations].sort(comparerReservationsParDateHeure);
+    }, [listeReservations]);
 
     const chargerReservations = useCallback(async () => {
         if (!userId) return;
@@ -230,9 +331,13 @@ export function MesReservationsSection() {
             );
             await chargerReservations();
         } catch (e: any) {
+            console.error('Erreur validation trajet :', e);
             Alert.alert(
                 'Calcul ou validation impossible',
-                e?.message || 'Trajet déjà comptabilisé ou erreur serveur.'
+                e?.response?.data?.error ||
+                e?.response?.data?.message ||
+                e?.message ||
+                'Trajet déjà comptabilisé ou erreur serveur.'
             );
         } finally {
             setValidatingId(null);
@@ -269,6 +374,7 @@ export function MesReservationsSection() {
                             console.error('Erreur suppression réservation :', e?.response?.data || e);
                             const messageErreur =
                                 e?.response?.data?.error ||
+                                e?.response?.data?.message ||
                                 'Impossible de supprimer la réservation.';
                             Alert.alert('Erreur', messageErreur);
                         } finally {
@@ -297,23 +403,26 @@ export function MesReservationsSection() {
                 </TouchableOpacity>
             </View>
 
-            {loading && listeReservations.length === 0 ? (
+            {loading && reservationsTriees.length === 0 ? (
                 <View className="bg-white border border-[#E2E8F0] rounded-2xl p-4 items-center">
                     <ActivityIndicator color="#15803D" />
                 </View>
-            ) : listeReservations.length === 0 ? (
+            ) : reservationsTriees.length === 0 ? (
                 <View className="bg-white border border-[#E2E8F0] rounded-2xl p-4">
                     <Text className="text-xs text-[#64748B]">
                         Aucune réservation trouvée pour ce compte.
                     </Text>
                 </View>
             ) : (
-                listeReservations.map((resa, index) => {
+                reservationsTriees.map((resa, index) => {
                     const resaId = getReservationId(resa);
                     const dejaEffectuee = estEffectuee(resa?.statut);
                     const estEnCoursValidation = resaId !== null && validatingId === resaId;
                     const estEnCoursSuppression = resaId !== null && deletingId === resaId;
                     const actionEnCours = estEnCoursValidation || estEnCoursSuppression;
+                    const rawDateHeure = getRawDateHeureReservation(resa);
+                    const heure = formaterHeureDepart(rawDateHeure);
+                    const dateLibelle = formaterDateDepart(rawDateHeure);
 
                     return (
                         <View
@@ -322,7 +431,7 @@ export function MesReservationsSection() {
                         >
                             <View className="flex-row items-center justify-between mb-2">
                                 <Text className="text-[15px] font-bold text-[#0F172A] flex-1 pr-2">
-                                    {resa.lieu_depart || 'Départ'} {'>'} {resa.lieu_arrivee || 'Tohannic'}
+                                    {resa.lieu_depart} {'>'} {resa.lieu_arrivee}
                                 </Text>
                                 <View className="flex-row items-center gap-2">
                                     <View className="bg-[#DCFCE7] px-2.5 py-1 rounded-lg flex-row items-center gap-1">
@@ -349,6 +458,11 @@ export function MesReservationsSection() {
                                         )}
                                     </TouchableOpacity>
                                 </View>
+                            </View>
+                            <View className="flex-row items-center justify-between">
+                                <Text className="text-[13px] text-[#64748B]">
+                                    {dateLibelle} à {heure}
+                                </Text>
                             </View>
 
                             {dejaEffectuee ? (
