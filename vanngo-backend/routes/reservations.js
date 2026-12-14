@@ -96,65 +96,49 @@ router.get('/utilisateur/:id', (req, res) => {
 });
 
 router.delete('/:id', (req, res) => {
-    const idReservation = Number(req.params.id);
-
-    if (!Number.isFinite(idReservation) || idReservation <= 0) {
-        return res.status(400).json({ error: 'Identifiant de réservation invalide.' });
-    }
+    const idReservation = req.params.id;
 
     db.query(
         'SELECT * FROM reservation WHERE id_reservation = ?',
         [idReservation],
         (errSelect, rows) => {
             if (errSelect) {
-                console.error('ERREUR SELECT reservation:', errSelect);
-                return res.status(500).json({ error: errSelect.sqlMessage || errSelect.message });
+                console.error(errSelect);
+                return res.status(500).json({ error: 'Erreur lors de la suppression de la réservation.' });
             }
             if (!rows || rows.length === 0) {
                 return res.status(404).json({ error: 'Réservation non trouvée.' });
             }
 
             const resa = rows[0];
-            console.log('Ligne reservation trouvée:', resa);
-
             const idOffre = resa.offre_id_offre ?? resa.id_offre ?? resa.offres_id_offres;
 
-            db.query(
-                'DELETE FROM reservation WHERE id_reservation = ?',
-                [idReservation],
-                (errDelete, result) => {
-                    if (errDelete) {
-                        console.error('ERREUR DELETE reservation:', errDelete);
-                        return res.status(500).json({ error: errDelete.sqlMessage || errDelete.message });
-                    }
-                    if (!result || result.affectedRows === 0) {
-                        return res.status(404).json({ error: 'Réservation non trouvée.' });
-                    }
+            const query = `DELETE FROM reservation WHERE id_reservation = ?`;
 
-                    if (idOffre) {
-                        db.query(
-                            'UPDATE offre SET place_disponible = place_disponible + 1 WHERE id_offre = ?',
-                            [idOffre],
-                            (errUpdate) => {
-                                if (errUpdate) {
-                                    console.error('ERREUR UPDATE offre:', errUpdate);
-                                    return res.status(500).json({ error: errUpdate.sqlMessage || errUpdate.message });
-                                }
-                                return res.status(200).json({
-                                    message: 'Réservation supprimée avec succès et place libérée !',
-                                    id_reservation: idReservation,
-                                    id_offre: idOffre,
-                                });
-                            }
-                        );
-                    } else {
-                        return res.status(200).json({
-                            message: 'Réservation supprimée avec succès !',
-                            id_reservation: idReservation,
-                        });
-                    }
+            db.query(query, [idReservation], (err, result) => {
+                if (err) {
+                    console.error(err);
+                    return res.status(500).json({ error: 'Erreur lors de la suppression de la réservation.' });
                 }
-            );
+                if (result.affectedRows === 0) {
+                    return res.status(404).json({ error: 'Réservation non trouvée.' });
+                }
+
+                if (idOffre) {
+                    db.query(
+                        'UPDATE offre SET place_disponible = place_disponible + 1 WHERE id_offre = ?',
+                        [idOffre],
+                        (errUpdate) => {
+                            if (errUpdate) {
+                                console.error(errUpdate);
+                            }
+                            res.status(200).json({ message: 'Réservation supprimée avec succès !' });
+                        }
+                    );
+                } else {
+                    res.status(200).json({ message: 'Réservation supprimée avec succès !' });
+                }
+            });
         }
     );
 });
