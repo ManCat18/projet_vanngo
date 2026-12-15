@@ -69,7 +69,6 @@ export default function ImpactDashboardScreen() {
         .toFixed(0);
 
     const nbTrajets = items.length;
-    const equivalenceArbres = (Number(totalCo2) / 25).toFixed(1);
 
     const formaterDate = (dateStr: string) => {
         if (!dateStr) return 'Trajet récent';
@@ -125,12 +124,6 @@ export default function ImpactDashboardScreen() {
                                     {totalCo2}
                                 </Text>
                                 <Text className="text-[#DCFCE7] text-xl font-bold">kg</Text>
-                            </View>
-
-                            <View className="bg-[#0F172A]/25 px-3.5 py-2.5 rounded-xl">
-                                <Text className="text-white text-xs font-medium">
-                                    🌱 Équivaut à <Text className="font-bold">{equivalenceArbres} arbre(s)</Text> préservés sur une année
-                                </Text>
                             </View>
                         </View>
 

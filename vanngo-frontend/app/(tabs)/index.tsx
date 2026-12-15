@@ -15,6 +15,7 @@ import { Logo } from '../../components/Logo';
 import { HeroSearchCard } from '../../components/HeroSearchCard';
 import { OffreCard, comparerOffresParDateHeure } from '../../components/OffreCard';
 import { Offre } from '../../types';
+import { UserAvatar } from '@/components/UserAvatar';
 
 function getConducteurId(offre: any): number | null {
   const raw =
@@ -155,7 +156,6 @@ export default function AccueilScreen() {
     })
     .toUpperCase();
 
-  const initialesUser = `${user?.prenom?.[0] || 'M'}${user?.nom?.[0] || 'C'}`.toUpperCase();
 
   useFocusEffect(
     useCallback(() => {
@@ -187,11 +187,7 @@ export default function AccueilScreen() {
             {/* En-tête : Logo + Badge initiales */}
             <View className="flex-row items-center justify-between mb-5">
               <Logo variant="light" size="sm" />
-              <View className="w-10 h-10 rounded-xl bg-[#DCFCE7] items-center justify-center">
-                <Text className="text-[#15803D] font-extrabold text-xs">
-                  {initialesUser}
-                </Text>
-              </View>
+              <UserAvatar size={36} />
             </View>
 
             {/* Salutation */}

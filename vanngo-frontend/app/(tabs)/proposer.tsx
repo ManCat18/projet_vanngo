@@ -25,13 +25,102 @@ import { offresService, vehiculesService } from '../../services/api';
 import { Logo } from '../../components/Logo';
 import { Vehicule } from '../../types';
 
-const LIEUX_FREQUENTS = [
-    'UBS - Campus Tohannic',
-    'ENSIBS - Vannes',
-    'Gare SNCF Vannes',
-    'Kercado',
-    'P+R Ouest',
+type LieuFrequentConfig = {
+    displayLabel: string;
+    apiQuery: string;
+    fallbackCoords: {
+        longitude: number;
+        latitude: number;
+    };
+};
+
+const LIEUX_FREQUENTS: LieuFrequentConfig[] = [
+    {
+        displayLabel: 'UBS - Campus Tohannic',
+        apiQuery: 'Université de Bretagne Sud Tohannic Vannes',
+        fallbackCoords: { longitude: -2.7478, latitude: 47.6458 },
+    },
+    {
+        displayLabel: 'ENSIBS - Vannes',
+        apiQuery: 'ENSIBS Vannes',
+        fallbackCoords: { longitude: -2.7455, latitude: 47.6462 },
+    },
+    {
+        displayLabel: 'Gare SNCF Vannes',
+        apiQuery: 'Gare de Vannes',
+        fallbackCoords: { longitude: -2.7524, latitude: 47.6652 },
+    },
+    {
+        displayLabel: 'Kercado',
+        apiQuery: 'Kercado Vannes',
+        fallbackCoords: { longitude: -2.7785, latitude: 47.6535 },
+    },
+    {
+        displayLabel: 'P+R Ouest',
+        apiQuery: 'Park and Ride Ouest Vannes',
+        fallbackCoords: { longitude: -2.7850, latitude: 47.6665 },
+    },
 ];
+
+type LieuSelectionne = {
+    label: string;
+    longitude: number;
+    latitude: number;
+    kind?: string;
+};
+
+function extraireSuggestions(data: any): LieuSelectionne[] {
+    const items = Array.isArray(data)
+        ? data
+        : Array.isArray(data?.results)
+            ? data.results
+            : Array.isArray(data?.features)
+                ? data.features
+                : [];
+
+    return items
+        .map((item: any) => {
+            const props = item?.properties ?? item;
+            const coords = item?.geometry?.coordinates;
+            const longitude = Number(props?.x ?? props?.longitude ?? coords?.[0]);
+            const latitude = Number(props?.y ?? props?.latitude ?? coords?.[1]);
+            const label = String(
+                props?.fulltext ?? props?.label ?? props?.name ?? props?.text ?? ''
+            ).trim();
+
+            if (!label || !Number.isFinite(longitude) || !Number.isFinite(latitude)) {
+                return null;
+            }
+            if (longitude < -180 || longitude > 180 || latitude < -90 || latitude > 90) {
+                return null;
+            }
+
+            return {
+                label,
+                longitude,
+                latitude,
+                kind: props?.kind ?? props?.type,
+            } as LieuSelectionne;
+        })
+        .filter((item: LieuSelectionne | null): item is LieuSelectionne => item !== null);
+}
+
+async function rechercherLieux(texte: string): Promise<LieuSelectionne[]> {
+    const params = new URLSearchParams({
+        text: texte,
+        type: 'PositionOfInterest,StreetAddress',
+        maximumResponses: '6',
+        terr: 'METROPOLE',
+    });
+    const response = await fetch(
+        `https://data.geopf.fr/geocodage/completion/?${params.toString()}`
+    );
+    if (!response.ok) {
+        throw new Error(`Erreur du service d'adresses (${response.status})`);
+    }
+    const data = await response.json();
+    return extraireSuggestions(data);
+}
 
 function getVehiculeId(v: any): number | null {
     const raw = v?.id_vehicules ?? v?.id ?? v?.vehicule_id;
@@ -56,6 +145,38 @@ function formatDateToISO(dateInput: Date): string {
 // Convertit un objet Date en "HH:MM" en fuseau local
 function formatTimeToHM(dateInput: Date): string {
     return `${pad2(dateInput.getHours())}:${pad2(dateInput.getMinutes())}`;
+}
+
+// Clé comparable à la minute près : "AAAA-MM-JJ HH:MM"
+function toMinuteKeyFromDate(d: Date): string {
+    return `${formatDateToISO(d)} ${formatTimeToHM(d)}`;
+}
+
+// Normalise une date/heure brute ("AAAA-MM-JJ HH:MM:SS" ou ISO) vers "AAAA-MM-JJ HH:MM"
+function normaliserCleHoraireBrute(raw: any): string | null {
+    if (!raw) return null;
+    const str = String(raw).trim();
+    const match = str.match(/^(\d{4}-\d{2}-\d{2})[T\s](\d{2}:\d{2})/);
+    if (match) {
+        return `${match[1]} ${match[2]}`;
+    }
+    const parsed = new Date(str);
+    if (!Number.isNaN(parsed.getTime())) {
+        return toMinuteKeyFromDate(parsed);
+    }
+    return null;
+}
+
+function getConducteurIdOffre(offre: any): number | null {
+    const raw =
+        offre?.conducteur_id ??
+        offre?.id_conducteur ??
+        offre?.utilisateur_id ??
+        offre?.id_utilisateur ??
+        offre?.conducteur?.id_utilisateur ??
+        offre?.conducteur?.id;
+    const num = Number(raw);
+    return Number.isFinite(num) && num > 0 ? num : null;
 }
 
 // Parse une chaîne "JJ/MM/AAAA" vers un Date local (sans décalage UTC)
@@ -126,6 +247,14 @@ export default function ProposerScreen() {
     const [selectedVehiculeId, setSelectedVehiculeId] = useState<number | null>(null);
     const [depart, setDepart] = useState('');
     const [arrivee, setArrivee] = useState('UBS - Campus Tohannic');
+
+    const [departSelectionne, setDepartSelectionne] = useState<LieuSelectionne | null>(null);
+    const [arriveeSelectionnee, setArriveeSelectionnee] = useState<LieuSelectionne | null>(null);
+    const [suggestionsDepart, setSuggestionsDepart] = useState<LieuSelectionne[]>([]);
+    const [suggestionsArrivee, setSuggestionsArrivee] = useState<LieuSelectionne[]>([]);
+    const [chargementDepart, setChargementDepart] = useState(false);
+    const [chargementArrivee, setChargementArrivee] = useState(false);
+    const [erreurAdresses, setErreurAdresses] = useState('');
 
     const [dateObj, setDateObj] = useState<Date>(() => new Date());
     const [dateTrajet, setDateTrajet] = useState<string>(() => formatDateToFR(new Date()));
@@ -208,12 +337,156 @@ export default function ProposerScreen() {
         chargerVehicules();
     }, [chargerVehicules]);
 
+    // Résout un raccourci fréquent via l'API Géoplateforme tout en conservant le libellé affiché
+    const selectionnerLieuFrequent = useCallback(
+        async (lieu: LieuFrequentConfig, cible: 'depart' | 'arrivee') => {
+            setErreurAdresses('');
+            if (cible === 'depart') {
+                setDepart(lieu.displayLabel);
+                setDepartSelectionne(null);
+                setSuggestionsDepart([]);
+                setChargementDepart(true);
+            } else {
+                setArrivee(lieu.displayLabel);
+                setArriveeSelectionnee(null);
+                setSuggestionsArrivee([]);
+                setChargementArrivee(true);
+            }
+
+            try {
+                const resultats = await rechercherLieux(lieu.apiQuery);
+                const premier = resultats[0];
+                const selection: LieuSelectionne = premier
+                    ? { ...premier, label: lieu.displayLabel }
+                    : {
+                        label: lieu.displayLabel,
+                        longitude: lieu.fallbackCoords.longitude,
+                        latitude: lieu.fallbackCoords.latitude,
+                    };
+
+                if (cible === 'depart') {
+                    setDepartSelectionne(selection);
+                } else {
+                    setArriveeSelectionnee(selection);
+                }
+            } catch {
+                const fallback: LieuSelectionne = {
+                    label: lieu.displayLabel,
+                    longitude: lieu.fallbackCoords.longitude,
+                    latitude: lieu.fallbackCoords.latitude,
+                };
+                if (cible === 'depart') {
+                    setDepartSelectionne(fallback);
+                } else {
+                    setArriveeSelectionnee(fallback);
+                }
+            } finally {
+                if (cible === 'depart') {
+                    setChargementDepart(false);
+                } else {
+                    setChargementArrivee(false);
+                }
+            }
+        },
+        []
+    );
+
+    // Initialise la destination par défaut ("UBS - Campus Tohannic") au chargement
+    useEffect(() => {
+        const destinationDefaut = LIEUX_FREQUENTS[0];
+        if (destinationDefaut) {
+            selectionnerLieuFrequent(destinationDefaut, 'arrivee');
+        }
+    }, [selectionnerLieuFrequent]);
+
+    // Autocomplétion du départ : aucune adresse n'est géocodée automatiquement.
+    useEffect(() => {
+        const texte = depart.trim();
+        const estLieuFrequent = LIEUX_FREQUENTS.some((l) => l.displayLabel === texte);
+        if (departSelectionne?.label === texte || estLieuFrequent || texte.length < 3) {
+            setSuggestionsDepart([]);
+            setChargementDepart(false);
+            return;
+        }
+
+        let actif = true;
+        const timer = setTimeout(async () => {
+            try {
+                setChargementDepart(true);
+                setErreurAdresses('');
+                const resultats = await rechercherLieux(texte);
+                if (actif) setSuggestionsDepart(resultats);
+            } catch (error) {
+                if (actif) {
+                    setSuggestionsDepart([]);
+                    setErreurAdresses("Impossible de charger les suggestions d'adresses. Réessaie.");
+                    console.warn('Autocomplétion départ :', error);
+                }
+            } finally {
+                if (actif) setChargementDepart(false);
+            }
+        }, 350);
+
+        return () => {
+            actif = false;
+            clearTimeout(timer);
+        };
+    }, [depart, departSelectionne]);
+
+    // Autocomplétion de l'arrivée.
+    useEffect(() => {
+        const texte = arrivee.trim();
+        const estLieuFrequent = LIEUX_FREQUENTS.some((l) => l.displayLabel === texte);
+        if (arriveeSelectionnee?.label === texte || estLieuFrequent || texte.length < 3) {
+            setSuggestionsArrivee([]);
+            setChargementArrivee(false);
+            return;
+        }
+
+        let actif = true;
+        const timer = setTimeout(async () => {
+            try {
+                setChargementArrivee(true);
+                setErreurAdresses('');
+                const resultats = await rechercherLieux(texte);
+                if (actif) setSuggestionsArrivee(resultats);
+            } catch (error) {
+                if (actif) {
+                    setSuggestionsArrivee([]);
+                    setErreurAdresses("Impossible de charger les suggestions d'adresses. Réessaie.");
+                    console.warn('Autocomplétion arrivée :', error);
+                }
+            } finally {
+                if (actif) setChargementArrivee(false);
+            }
+        }, 350);
+
+        return () => {
+            actif = false;
+            clearTimeout(timer);
+        };
+    }, [arrivee, arriveeSelectionnee]);
+
     const listeVehicules = Array.isArray(vehicules) ? vehicules : [];
 
     const handlePublier = async () => {
         if (!user || isPublishing) return;
         if (!depart.trim() || !arrivee.trim()) {
             Alert.alert('Champs requis', 'Renseigne le lieu de départ et la destination.');
+            return;
+        }
+        if (!departSelectionne || departSelectionne.label !== depart.trim()) {
+            Alert.alert(
+                'Départ à sélectionner',
+                'Choisis une adresse dans les suggestions pour confirmer le lieu de départ.'
+            );
+            return;
+        }
+        if (!arriveeSelectionnee || arriveeSelectionnee.label !== arrivee.trim()) {
+            Alert.alert(
+                'Destination à sélectionner',
+                'Choisis une adresse dans les suggestions pour confirmer la destination.'
+            );
             return;
         }
         if (listeVehicules.length === 0 || selectedVehiculeId === null) {
@@ -243,29 +516,71 @@ export default function ProposerScreen() {
             0
         );
 
+        // Autorise l'heure exacte courante (ex: 15h00 si on est à 15h00), refuse uniquement les minutes passées
+        const cleCible = toMinuteKeyFromDate(dateLocaleFinale);
+        const cleMaintenant = toMinuteKeyFromDate(new Date());
+        if (cleCible < cleMaintenant) {
+            Alert.alert(
+                'Horaire passé',
+                'Choisis une date et une heure qui ne sont pas déjà passées.'
+            );
+            return;
+        }
+
         const dateIso = formatDateToISO(dateLocaleFinale);
         const heureSql = `${pad2(dateLocaleFinale.getHours())}:${pad2(dateLocaleFinale.getMinutes())}:00`;
         const dateHeureSql = `${dateIso} ${heureSql}`;
 
         setIsPublishing(true);
         try {
+            // Vérifie qu'une offre n'existe pas déjà pour ce conducteur sur le même créneau horaire
+            const resOffres = await offresService.getAll();
+            const toutesOffres: any[] = Array.isArray(resOffres?.data)
+                ? resOffres.data
+                : Array.isArray(resOffres?.data?.data)
+                    ? resOffres.data.data
+                    : [];
+
+            const numUserId = Number(userId);
+            const doublonHoraire = toutesOffres.some((offre) => {
+                const condId = getConducteurIdOffre(offre);
+                if (!Number.isFinite(numUserId) || condId !== numUserId) return false;
+                const rawDateOffre =
+                    offre?.date_heure_depart ??
+                    offre?.date_depart ??
+                    offre?.date_heure ??
+                    offre?.date;
+                return normaliserCleHoraireBrute(rawDateOffre) === cleCible;
+            });
+
+            if (doublonHoraire) {
+                Alert.alert(
+                    'Horaire déjà proposé',
+                    'Tu as déjà publié une offre sur cet horaire. Choisis un autre créneau.'
+                );
+                return;
+            }
+
             await offresService.publier({
                 conducteur_id: userId,
                 vehicules_id_vehicules: selectedVehiculeId,
-                lieu_depart: depart.trim(),
-                lieu_arrivee: arrivee.trim(),
+                lieu_depart: departSelectionne.label,
+                lieu_arrivee: arriveeSelectionnee.label,
                 date_heure_depart: dateHeureSql,
                 place_disponible: places,
             });
 
             Alert.alert('Offre publiée !', 'Ton trajet est maintenant visible par la communauté UBS.');
             setDepart('');
+            setDepartSelectionne(null);
+            setSuggestionsDepart([]);
             router.push('/(tabs)');
         } catch (e: any) {
             console.error('Erreur publication offre :', e?.response?.data || e);
             Alert.alert(
                 'Erreur',
                 e?.response?.data?.message ||
+                e?.response?.data?.error ||
                 'Impossible de publier le trajet. Vérifie que tu as enregistré un véhicule dans ton profil.'
             );
         } finally {
@@ -369,10 +684,52 @@ export default function ProposerScreen() {
                                 placeholder="Ex : Kercado, Gare Vannes, Auray..."
                                 placeholderTextColor="#94A3B8"
                                 value={depart}
-                                onChangeText={setDepart}
+                                onChangeText={(text) => {
+                                    setDepart(text);
+                                    setDepartSelectionne(null);
+                                    setSuggestionsDepart([]);
+                                }}
                                 className="flex-1 text-[15px] text-[#0F172A] p-0"
                             />
                         </View>
+
+                        {(chargementDepart || suggestionsDepart.length > 0) && (
+                            <View className="mb-3 bg-white border border-[#E2E8F0] rounded-xl overflow-hidden">
+                                {chargementDepart && (
+                                    <Text className="px-3 py-2 text-xs text-[#64748B]">
+                                        Recherche des lieux...
+                                    </Text>
+                                )}
+                                {suggestionsDepart.map((suggestion, index) => (
+                                    <TouchableOpacity
+                                        key={`depart-${index}-${suggestion.longitude}-${suggestion.latitude}`}
+                                        onPress={() => {
+                                            setDepart(suggestion.label);
+                                            setDepartSelectionne(suggestion);
+                                            setSuggestionsDepart([]);
+                                        }}
+                                        className="flex-row items-center px-3 py-3 border-t border-[#F1F5F9]"
+                                    >
+                                        <MapPin color="#15803D" size={17} />
+                                        <View className="flex-1 ml-2">
+                                            <Text className="text-sm font-semibold text-[#0F172A]">
+                                                {suggestion.label}
+                                            </Text>
+                                            {!!suggestion.kind && (
+                                                <Text className="text-[10px] text-[#64748B]">
+                                                    {suggestion.kind}
+                                                </Text>
+                                            )}
+                                        </View>
+                                    </TouchableOpacity>
+                                ))}
+                            </View>
+                        )}
+                        {departSelectionne && (
+                            <Text className="text-[11px] text-[#15803D] mb-3">
+                                ✓ Lieu de départ confirmé
+                            </Text>
+                        )}
 
                         {/* Raccourcis rapides */}
                         <ScrollView
@@ -382,12 +739,12 @@ export default function ProposerScreen() {
                         >
                             {LIEUX_FREQUENTS.map((lieu) => (
                                 <TouchableOpacity
-                                    key={lieu}
-                                    onPress={() => setDepart(lieu)}
+                                    key={lieu.displayLabel}
+                                    onPress={() => selectionnerLieuFrequent(lieu, 'depart')}
                                     className="mr-2 bg-[#F8FAFC] border border-[#E2E8F0] px-2.5 py-1 rounded-lg"
                                 >
                                     <Text className="text-[11px] font-medium text-[#64748B]">
-                                        {lieu}
+                                        {lieu.displayLabel}
                                     </Text>
                                 </TouchableOpacity>
                             ))}
@@ -403,10 +760,57 @@ export default function ProposerScreen() {
                                 placeholder="UBS - Campus Tohannic"
                                 placeholderTextColor="#94A3B8"
                                 value={arrivee}
-                                onChangeText={setArrivee}
+                                onChangeText={(text) => {
+                                    setArrivee(text);
+                                    setArriveeSelectionnee(null);
+                                    setSuggestionsArrivee([]);
+                                }}
                                 className="flex-1 text-[15px] text-[#0F172A] p-0"
                             />
                         </View>
+
+                        {(chargementArrivee || suggestionsArrivee.length > 0) && (
+                            <View className="mb-3 bg-white border border-[#E2E8F0] rounded-xl overflow-hidden">
+                                {chargementArrivee && (
+                                    <Text className="px-3 py-2 text-xs text-[#64748B]">
+                                        Recherche des lieux...
+                                    </Text>
+                                )}
+                                {suggestionsArrivee.map((suggestion, index) => (
+                                    <TouchableOpacity
+                                        key={`arrivee-${index}-${suggestion.longitude}-${suggestion.latitude}`}
+                                        onPress={() => {
+                                            setArrivee(suggestion.label);
+                                            setArriveeSelectionnee(suggestion);
+                                            setSuggestionsArrivee([]);
+                                        }}
+                                        className="flex-row items-center px-3 py-3 border-t border-[#F1F5F9]"
+                                    >
+                                        <MapPin color="#15803D" size={17} />
+                                        <View className="flex-1 ml-2">
+                                            <Text className="text-sm font-semibold text-[#0F172A]">
+                                                {suggestion.label}
+                                            </Text>
+                                            {!!suggestion.kind && (
+                                                <Text className="text-[10px] text-[#64748B]">
+                                                    {suggestion.kind}
+                                                </Text>
+                                            )}
+                                        </View>
+                                    </TouchableOpacity>
+                                ))}
+                            </View>
+                        )}
+                        {arriveeSelectionnee && (
+                            <Text className="text-[11px] text-[#15803D] mb-3">
+                                ✓ Destination confirmée
+                            </Text>
+                        )}
+                        {!!erreurAdresses && (
+                            <Text className="text-[11px] text-red-600 mb-3">
+                                {erreurAdresses}
+                            </Text>
+                        )}
 
                         {/* Raccourcis rapides */}
                         <ScrollView
@@ -416,12 +820,12 @@ export default function ProposerScreen() {
                         >
                             {LIEUX_FREQUENTS.map((lieu) => (
                                 <TouchableOpacity
-                                    key={lieu}
-                                    onPress={() => setArrivee(lieu)}
+                                    key={lieu.displayLabel}
+                                    onPress={() => selectionnerLieuFrequent(lieu, 'arrivee')}
                                     className="mr-2 bg-[#F8FAFC] border border-[#E2E8F0] px-2.5 py-1 rounded-lg"
                                 >
                                     <Text className="text-[11px] font-medium text-[#64748B]">
-                                        {lieu}
+                                        {lieu.displayLabel}
                                     </Text>
                                 </TouchableOpacity>
                             ))}

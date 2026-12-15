@@ -8,10 +8,27 @@ import { reservationsService, historiqueService } from '../services/api';
 interface Coordonnees {
     lat: number;
     lon: number;
+    libelle?: string;
 }
 
-const VANNES_LAT = 47.6582;
-const VANNES_LON = -2.7608;
+interface GeoplateformeFeature {
+    geometry?: {
+        coordinates?: number[];
+    };
+    properties?: {
+        score?: number;
+        label?: string;
+        name?: string;
+        city?: string;
+        postcode?: string;
+        type?: string;
+    };
+}
+
+const GEOCODAGE_URL = 'https://data.geopf.fr/geocodage/search';
+const OSRM_URL = 'https://router.project-osrm.org/route/v1/driving';
+const SCORE_GEOCODAGE_MINIMUM = 0.35;
+const DELAI_MAXIMUM_MS = 15000;
 
 function getReservationId(resa: any): number | null {
     const raw = resa?.id_reservation ?? resa?.id ?? resa?.reservation_id;
@@ -51,98 +68,159 @@ function formaterLibelleStatut(statut?: string): string {
     return 'En attente';
 }
 
-function distanceVolOiseauKm(a: Coordonnees, b: Coordonnees): number {
-    const R = 6371;
-    const dLat = ((b.lat - a.lat) * Math.PI) / 180;
-    const dLon = ((b.lon - a.lon) * Math.PI) / 180;
-    const lat1 = (a.lat * Math.PI) / 180;
-    const lat2 = (b.lat * Math.PI) / 180;
-
-    const h =
-        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-        Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
-
-    return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
-}
-
 function nettoyerRequeteLieu(lieu: string): string {
     return lieu
-        .replace(/\bUBS\b/gi, 'Universite Bretagne Sud')
+        .replace(/\bUBS\b/gi, 'Université Bretagne Sud')
         .replace(/\s+-\s+/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();
 }
 
-async function tenterGeocodage(requete: string): Promise<Coordonnees | null> {
-    if (!requete) return null;
+/** Effectue une requête avec un délai maximal, compatible React Native. */
+async function fetchAvecTimeout(url: string): Promise<Response> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), DELAI_MAXIMUM_MS);
 
     try {
-        const resBan = await fetch(
-            `https://api-adresse.data.gouv.fr/search/?q=${encodeURIComponent(requete)}&lat=${VANNES_LAT}&lon=${VANNES_LON}&limit=1`
-        );
-        if (resBan.ok) {
-            const dataBan = await resBan.json();
-            const coords = dataBan?.features?.[0]?.geometry?.coordinates;
-            if (Array.isArray(coords) && coords.length === 2) {
-                const point = { lon: Number(coords[0]), lat: Number(coords[1]) };
-                if (distanceVolOiseauKm(point, { lat: VANNES_LAT, lon: VANNES_LON }) < 250) {
-                    return point;
-                }
-            }
+        return await fetch(url, { signal: controller.signal });
+    } catch (error: any) {
+        if (error?.name === 'AbortError') {
+            throw new Error('Le service de calcul met trop de temps à répondre. Réessaie dans quelques instants.');
         }
-    } catch {
-        // Repli vers Nominatim
+        throw error;
+    } finally {
+        clearTimeout(timeout);
+    }
+}
+
+/**
+ * Déduit un contexte géographique à partir d'un lieu suffisamment explicite.
+ * Le code département est transmis à l'API IGN (depcode) : cela évite qu'un
+ * libellé générique comme « P+R Ouest » soit associé à un homonyme outre-mer.
+ */
+function detecterContexteGeographique(lieu: string): { ville: string; departement: string } | null {
+    const texte = nettoyerRequeteLieu(lieu).toLowerCase();
+
+    // Les lieux VannGo les plus courants, dont les campus UBS.
+    const contextes: Array<{ motif: RegExp; ville: string; departement: string }> = [
+        { motif: /\b(ubs|universite bretagne sud|campus tohannic|ensibs)\b/i, ville: 'Vannes', departement: '56' },
+        { motif: /\b(vannes|sene|séné|arradon|saint[- ]ave|theix|muzillac|auray|ploermel|pontivy)\b/i, ville: 'Vannes', departement: '56' },
+        { motif: /\b(brest|quimper|morlaix|concarneau|landerneau)\b/i, ville: 'Brest', departement: '29' },
+        { motif: /\b(rennes|saint[- ]malo|fougeres|vitr[eé])\b/i, ville: 'Rennes', departement: '35' },
+        { motif: /\b(lorient|h[eé]n[eé]bont|lanester|qu[eé]ven)\b/i, ville: 'Lorient', departement: '56' },
+        { motif: /\b(nantes|saint[- ]nazaire)\b/i, ville: 'Nantes', departement: '44' },
+        { motif: /\b(angers|cholet)\b/i, ville: 'Angers', departement: '49' },
+        { motif: /\b(caen)\b/i, ville: 'Caen', departement: '14' },
+    ];
+
+    for (const contexte of contextes) {
+        if (contexte.motif.test(texte)) return contexte;
     }
 
-    try {
-        const resOsm = await fetch(
-            `https://nominatim.openstreetmap.org/search?format=json&countrycodes=fr&limit=1&q=${encodeURIComponent(requete)}`,
-            {
-                headers: {
-                    'User-Agent': 'VannGo-App/1.0',
-                },
-            }
-        );
-        if (resOsm.ok) {
-            const dataOsm = await resOsm.json();
-            if (Array.isArray(dataOsm) && dataOsm.length > 0) {
-                return {
-                    lat: Number(dataOsm[0].lat),
-                    lon: Number(dataOsm[0].lon),
-                };
-            }
-        }
-    } catch {
-        return null;
+    const codePostal = texte.match(/\b(\d{5})\b/);
+    if (codePostal) {
+        return { ville: '', departement: codePostal[1].slice(0, 2) };
     }
 
     return null;
 }
 
-async function geocoderLieu(lieu: string): Promise<Coordonnees | null> {
-    const brut = lieu.trim();
-    if (!brut) return null;
+function contientContexteExplicite(lieu: string): boolean {
+    return detecterContexteGeographique(lieu) !== null || /\bFrance\b/i.test(lieu);
+}
 
-    const nettoye = nettoyerRequeteLieu(brut);
-    const aDejaVilleOuCodePostal =
-        /\b\d{5}\b|vannes|s[eé]n[eé]|arradon|plescop|theix|saint ave|lorient|bretagne/i.test(nettoye);
+async function geocoderLieu(lieu: string, contexte?: { ville: string; departement: string } | null): Promise<Coordonnees | null> {
+    const requeteBase = nettoyerRequeteLieu(lieu);
+    if (!requeteBase) return null;
 
-    const candidats = Array.from(
-        new Set(
-            aDejaVilleOuCodePostal
-                ? [nettoye, brut, `${nettoye}, France`]
-                : [`${nettoye}, 56000 Vannes`, `${nettoye}, Vannes`, nettoye, brut, `${nettoye}, France`]
-        )
-    );
+    // Le Campus de Tohannic est un lieu connu et stable : on évite ici
+    // les résultats ambigus du géocodeur (ex. « Giratoire de l'Université »).
+    // Coordonnées GPS publiées par l'Université Bretagne Sud pour le campus.
+    const libelleNormalise = requeteBase
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+    const estCampusTohannic = /\bcampus\s+de\s+tohannic\b|\bcampus\s+tohannic\b|\bubs\b.*\btohannic\b|\buniversite bretagne sud\b.*\btohannic\b/.test(libelleNormalise);
 
-    for (const candidat of candidats) {
-        const coords = await tenterGeocodage(candidat);
-        if (coords) {
-            return coords;
-        }
+    if (estCampusTohannic) {
+        return {
+            lat: 47.645368,
+            lon: -2.7522048,
+            libelle: 'Campus de Tohannic, rue André Lwoff, 56000 Vannes',
+        };
     }
 
-    return null;
+    // N'ajoute une ville que si le lieu recherché est générique et que l'autre
+    // extrémité du trajet permet d'identifier sans ambiguïté le secteur.
+    const estAliasCampusVannes = /\b(ubs|universite bretagne sud|campus tohannic|ensibs)\b/i.test(requeteBase);
+    const ajouterContexte = Boolean(
+        contexte && (!contientContexteExplicite(requeteBase) || estAliasCampusVannes)
+    );
+    const requete = ajouterContexte && contexte?.ville
+        ? `${requeteBase}, ${contexte.ville}, France`
+        : requeteBase;
+
+    let features: GeoplateformeFeature[] = [];
+
+    for (const index of ['address', 'poi']) {
+        const params = new URLSearchParams({ q: requete, index, limit: '5' });
+        // depcode est un filtre officiel du géocodeur IGN pour les index
+        // adresse et points d'intérêt. Il bloque notamment les homonymes DOM.
+        if (ajouterContexte && contexte?.departement) {
+            params.set('depcode', contexte.departement);
+        }
+
+        let response: Response;
+        try {
+            response = await fetchAvecTimeout(`${GEOCODAGE_URL}?${params.toString()}`);
+        } catch (error: any) {
+            throw new Error(`Impossible de contacter le service de géocodage pour « ${lieu} ». ${error?.message || ''}`.trim());
+        }
+
+        if (!response.ok) {
+            throw new Error(`Le service de géocodage a répondu avec une erreur (${response.status}).`);
+        }
+
+        const data = await response.json();
+        features = Array.isArray(data?.features) ? data.features : [];
+        if (features.length > 0) break;
+    }
+
+    if (features.length === 0) return null;
+
+    const candidatsValides = features
+        .map((feature) => {
+            const coords = feature?.geometry?.coordinates;
+            const lon = Number(coords?.[0]);
+            const lat = Number(coords?.[1]);
+            const score = Number(feature?.properties?.score ?? 0);
+
+            if (
+                !Array.isArray(coords) ||
+                !Number.isFinite(lon) || !Number.isFinite(lat) ||
+                lon < -180 || lon > 180 || lat < -90 || lat > 90
+            ) return null;
+
+            return {
+                lon, lat, score,
+                libelle: feature?.properties?.label || feature?.properties?.name || '',
+            };
+        })
+        .filter((item): item is { lon: number; lat: number; score: number; libelle: string } => item !== null)
+        .sort((a, b) => b.score - a.score);
+
+    if (candidatsValides.length === 0) return null;
+
+    const meilleur = candidatsValides[0];
+    if (meilleur.score > 0 && meilleur.score < SCORE_GEOCODAGE_MINIMUM) {
+        throw new Error(
+            `Le lieu « ${lieu} » n'a pas été retrouvé avec suffisamment de précision` +
+            (meilleur.libelle ? ` (résultat proposé : ${meilleur.libelle}).` : '.') +
+            ' Ajoute la ville ou le code postal pour éviter toute confusion.'
+        );
+    }
+
+    return { lat: meilleur.lat, lon: meilleur.lon, libelle: meilleur.libelle };
 }
 
 async function calculerDistanceReelleKm(lieuDepart?: string, lieuArrivee?: string): Promise<number> {
@@ -153,30 +231,47 @@ async function calculerDistanceReelleKm(lieuDepart?: string, lieuArrivee?: strin
         throw new Error('Lieu de départ ou d’arrivée manquant pour le calcul de distance.');
     }
 
+    // On déduit le secteur depuis l'extrémité la plus explicite du trajet,
+    // puis on l'applique uniquement à l'autre lieu s'il est générique.
+    const contexteDepart = detecterContexteGeographique(dep);
+    const contexteArrivee = detecterContexteGeographique(arr);
+    const contexteCommun = contexteDepart || contexteArrivee;
+
     const [origine, destination] = await Promise.all([
-        geocoderLieu(dep),
-        geocoderLieu(arr),
+        geocoderLieu(dep, contexteDepart || contexteArrivee || contexteCommun),
+        geocoderLieu(arr, contexteArrivee || contexteDepart || contexteCommun),
     ]);
 
     if (!origine) {
-        throw new Error(`Impossible de géocoder le point de départ : "${dep}".`);
+        throw new Error(`Adresse de départ introuvable : « ${dep} ». Ajoute la commune ou le code postal.`);
     }
     if (!destination) {
-        throw new Error(`Impossible de géocoder le point d’arrivée : "${arr}".`);
+        throw new Error(`Adresse d’arrivée introuvable : « ${arr} ». Ajoute la commune ou le code postal.`);
     }
 
-    const urlOsrm = `https://router.project-osrm.org/route/v1/driving/${origine.lon},${origine.lat};${destination.lon},${destination.lat}?overview=false`;
-    const resRoute = await fetch(urlOsrm);
+    // OSRM attend l'ordre longitude,latitude (et non latitude,longitude).
+    const coordonneesRoute = `${origine.lon},${origine.lat};${destination.lon},${destination.lat}`;
+    const urlRoute = `${OSRM_URL}/${coordonneesRoute}?overview=false&alternatives=false&steps=false`;
 
-    if (!resRoute.ok) {
-        throw new Error(`Erreur lors du calcul d’itinéraire routier (${resRoute.status}).`);
+    let responseRoute: Response;
+    try {
+        responseRoute = await fetchAvecTimeout(urlRoute);
+    } catch (error: any) {
+        throw new Error(`Impossible de calculer l'itinéraire routier. ${error?.message || ''}`.trim());
     }
 
-    const dataRoute = await resRoute.json();
-    const distanceMetres = dataRoute?.routes?.[0]?.distance;
+    if (!responseRoute.ok) {
+        throw new Error(`Le service d'itinéraire a répondu avec une erreur (${responseRoute.status}).`);
+    }
 
-    if (typeof distanceMetres !== 'number' || !Number.isFinite(distanceMetres)) {
-        throw new Error('Distance routière introuvable pour cet itinéraire.');
+    const dataRoute = await responseRoute.json();
+    if (dataRoute?.code !== 'Ok' || !Array.isArray(dataRoute?.routes) || dataRoute.routes.length === 0) {
+        throw new Error('Aucun itinéraire routier trouvé entre ces deux adresses. Vérifie les lieux renseignés.');
+    }
+
+    const distanceMetres = Number(dataRoute.routes[0]?.distance);
+    if (!Number.isFinite(distanceMetres) || distanceMetres < 0) {
+        throw new Error('Le service d’itinéraire a renvoyé une distance invalide.');
     }
 
     return Number((distanceMetres / 1000).toFixed(1));
