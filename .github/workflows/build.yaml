@@ -24,12 +24,6 @@ jobs:
       - name: Installer les dépendances du projet
         run: npm ci
 
-      - name: Configurer Expo et EAS CLI
-        uses: expo/expo-github-action@v8
-        with:
-          eas-version: latest
-          token: ${{ secrets.EXPO_TOKEN }}
-
       - name: Installer EAS CLI
         run: npm install -g eas-cli
 
