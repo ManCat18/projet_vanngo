@@ -1,16 +1,18 @@
 {
   "expo": {
-    "name": "vanngo-frontend",
+    "name": "Vann'Go",
     "slug": "vanngo-frontend",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "vanngofrontend",
+    "scheme": "vanngo",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.vanngo.app"
     },
     "android": {
+      "package": "com.vanngo.app",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",

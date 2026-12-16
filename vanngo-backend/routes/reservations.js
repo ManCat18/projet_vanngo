@@ -6,6 +6,8 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../db');
+const { verifyToken } = require('../middleware/auth');
+
 /**
  * @description Route pour effectuer une réservation
  * @function reservations/
@@ -21,21 +23,26 @@ const db = require('../db');
  *  "passager_id": 2
  * }
  */
-router.post('/', (req, res) => {
-    const { offre_id_offre, passager_id } = req.body;
+router.post('/', verifyToken, (req, res) => {
+    const passagerId = req.user.id;
+    const { offre_id_offre } = req.body;
 
-    if (!offre_id_offre || !passager_id) {
+    if (!offre_id_offre) {
         return res.status(400).json({ error: 'Informations manquantes pour effectuer la réservation.' });
     }
 
-    const checkOfferQuery = 'SELECT place_disponible FROM offre WHERE id_offre = ?';
+    const checkOfferQuery = 'SELECT conducteur_id, place_disponible FROM offre WHERE id_offre = ?';
     db.query(checkOfferQuery, [offre_id_offre], (err, results) => {
         if (err || results.length === 0) {
             return res.status(404).json({ error: 'Offre introuvable.' });
         }
 
-        const places = results[0].place_disponible;
-        if (places <= 0) {
+        const offre = results[0];
+        if (Number(offre.conducteur_id) === passagerId) {
+            return res.status(403).json({ error: 'Vous ne pouvez pas réserver votre propre trajet.' });
+        }
+
+        if (offre.place_disponible <= 0) {
             return res.status(400).json({ error: 'Désolé, il n\'y a plus de place disponible sur cette offre.' });
         }
 
@@ -44,7 +51,7 @@ router.post('/', (req, res) => {
             VALUES (?, ?, 'attente', NOW())
         `;
 
-        db.query(insertQuery, [offre_id_offre, passager_id], (err, result) => {
+        db.query(insertQuery, [offre_id_offre, passagerId], (err, result) => {
             if (err) {
                 console.error(err);
                 return res.status(500).json({ error: 'Erreur lors de la création de la réservation.' });
@@ -57,7 +64,7 @@ router.post('/', (req, res) => {
                 }
                 res.status(201).json({
                     message: 'Réservation effectuée avec succès (en attente de validation) !',
-                    reservationId: result.insertId
+                    reservationId: result.insertId,
                 });
             });
         });
@@ -75,18 +82,21 @@ router.post('/', (req, res) => {
  * // Récupérer les réservations d'un utilisateur
  * GET /api/reservations/utilisateur/1
  */
-router.get('/utilisateur/:id', (req, res) => {
-    const userId = req.params.id;
+router.get('/utilisateur/:id', verifyToken, (req, res) => {
+    const userId = Number(req.params.id);
+    if (userId !== req.user.id) {
+        return res.status(403).json({ error: 'Accès interdit à ces réservations.' });
+    }
 
     const query = `
-        r.*, o.lieu_depart, o.lieu_arrivee, o.date_heure_depart, u.prenom as conducteur_prenom, u.nom as conducteur_nom
+        SELECT r.*, o.lieu_depart, o.lieu_arrivee, o.date_heure_depart, u.prenom as conducteur_prenom, u.nom as conducteur_nom
         FROM reservation r
         JOIN offre o ON r.offre_id_offre = o.id_offre
         JOIN utilisateur u ON o.conducteur_id = u.id_utilisateur
         WHERE r.passager_id = ?
     `;
 
-    db.query(`SELECT ${query}`, [userId], (err, results) => {
+    db.query(query, [userId], (err, results) => {
         if (err) {
             console.error(err);
             return res.status(500).json({ error: 'Erreur serveur lors de la récupération des réservations.' });
@@ -95,8 +105,9 @@ router.get('/utilisateur/:id', (req, res) => {
     });
 });
 
-router.delete('/:id', (req, res) => {
+router.delete('/:id', verifyToken, (req, res) => {
     const idReservation = req.params.id;
+    const userId = req.user.id;
 
     db.query(
         'SELECT * FROM reservation WHERE id_reservation = ?',
@@ -111,17 +122,16 @@ router.delete('/:id', (req, res) => {
             }
 
             const resa = rows[0];
+            if (Number(resa.passager_id) !== userId) {
+                return res.status(403).json({ error: 'Action non autorisée.' });
+            }
+
             const idOffre = resa.offre_id_offre ?? resa.id_offre ?? resa.offres_id_offres;
 
-            const query = `DELETE FROM reservation WHERE id_reservation = ?`;
-
-            db.query(query, [idReservation], (err, result) => {
+            db.query('DELETE FROM reservation WHERE id_reservation = ?', [idReservation], (err) => {
                 if (err) {
                     console.error(err);
                     return res.status(500).json({ error: 'Erreur lors de la suppression de la réservation.' });
-                }
-                if (result.affectedRows === 0) {
-                    return res.status(404).json({ error: 'Réservation non trouvée.' });
                 }
 
                 if (idOffre) {

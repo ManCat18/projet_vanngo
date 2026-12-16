@@ -6,6 +6,22 @@ const express = require('express');
 const router = express.Router();
 const bcrypt = require('bcrypt');
 const db = require('../db');
+const { verifyToken } = require('../middleware/auth');
+
+function signerToken(utilisateur) {
+    const secret = process.env.JWT_SECRET;
+    if (!secret) {
+        throw new Error('JWT_SECRET manquant');
+    }
+    return jwt.sign(
+        {
+            id: utilisateur.id_utilisateur,
+            type_profil: utilisateur.type_profil,
+        },
+        secret,
+        { expiresIn: '7d' }
+    );
+}
 
 /**
  * @description Route d'inscription d'un utilisateur de l'application
@@ -25,6 +41,7 @@ const db = require('../db');
  *   "type_profil": "conducteur"
  * }
  */
+
 router.post('/register', async (req, res) => {
     try {
         const { nom, prenom, email_univ, mdp, type_profil } = req.body;
@@ -55,13 +72,34 @@ router.post('/register', async (req, res) => {
                     console.error(err);
                     return res.status(500).json({ error: 'Erreur lors de l\'inscription de l\'utilisateur.' });
                 }
-                res.status(201).json({
-                    message: 'Utilisateur inscrit avec succès !',
-                    userId: result.insertId
-                });
+
+                const nouvelUtilisateur = {
+                    id: result.insertId,
+                    id_utilisateur: result.insertId,
+                    nom: nom || null,
+                    prenom,
+                    email_univ,
+                    type_profil,
+                };
+
+                try {
+                    const token = signerToken({
+                        id_utilisateur: result.insertId,
+                        type_profil,
+                    });
+
+                    res.status(201).json({
+                        message: 'Utilisateur inscrit avec succès !',
+                        userId: result.insertId,
+                        token,
+                        user: nouvelUtilisateur,
+                    });
+                } catch (tokenErr) {
+                    console.error(tokenErr);
+                    res.status(500).json({ error: 'Erreur de configuration du token.' });
+                }
             });
         });
-
     } catch (error) {
         console.error(error);
         res.status(500).json({ error: 'Erreur interne du serveur.' });
@@ -111,16 +149,25 @@ router.post('/login', (req, res) => {
             return res.status(401).json({ error: 'Email ou mot de passe incorrect.' });
         }
 
-        res.status(200).json({
-            message: 'Connexion réussie !',
-            user: {
-                id: user.id_utilisateur,
-                prenom: user.prenom,
-                nom: user.nom,
-                email_univ: user.email_univ,
-                type_profil: user.type_profil
-            }
-        });
+        try {
+            const token = signerToken(user);
+
+            res.status(200).json({
+                message: 'Connexion réussie !',
+                token,
+                user: {
+                    id: user.id_utilisateur,
+                    id_utilisateur: user.id_utilisateur,
+                    prenom: user.prenom,
+                    nom: user.nom,
+                    email_univ: user.email_univ,
+                    type_profil: user.type_profil,
+                },
+            });
+        } catch (tokenErr) {
+            console.error(tokenErr);
+            res.status(500).json({ error: 'Erreur de configuration du token.' });
+        }
     });
 });
 

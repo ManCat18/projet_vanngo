@@ -6,6 +6,7 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../db');
+const { verifyToken } = require('../middleware/auth');
 
 /**
  * @description Route pour ajouter un véhicule
@@ -25,10 +26,11 @@ const db = require('../db');
  *   "consommation": 6.5
  * }
  */
-router.post('/', (req, res) => {
-    const { utilisateur_id, marque, modele, motorisation, consommation } = req.body;
+router.post('/', verifyToken, (req, res) => {
+    const utilisateurId = req.user.id;
+    const { marque, modele, motorisation, consommation } = req.body;
 
-    if (!utilisateur_id || !marque || !modele || !motorisation) {
+    if (!marque || !modele || !motorisation) {
         return res.status(400).json({ error: 'Veuillez remplir tous les champs obligatoires du véhicule.' });
     }
 
@@ -37,14 +39,14 @@ router.post('/', (req, res) => {
         VALUES (?, ?, ?, ?, ?)
     `;
 
-    db.query(query, [utilisateur_id, marque, modele, motorisation, consommation || null], (err, result) => {
+    db.query(query, [utilisateurId, marque, modele, motorisation, consommation || null], (err, result) => {
         if (err) {
             console.error(err);
             return res.status(500).json({ error: 'Erreur lors de l\'ajout du véhicule.' });
         }
         res.status(201).json({
             message: 'Véhicule ajouté avec succès !',
-            vehiculeId: result.insertId
+            vehiculeId: result.insertId,
         });
     });
 });
@@ -61,8 +63,11 @@ router.post('/', (req, res) => {
  * GET /api/vehicules/utilisateur/1
  */
 
-router.get('/utilisateur/:id', (req, res) => {
-    const userId = req.params.id;
+router.get('/utilisateur/:id', verifyToken, (req, res) => {
+    const userId = Number(req.params.id);
+    if (userId !== req.user.id) {
+        return res.status(403).json({ error: 'Accès interdit à ces véhicules.' });
+    }
 
     const query = 'SELECT * FROM vehicules WHERE utilisateur_id = ?';
     db.query(query, [userId], (err, results) => {
@@ -73,45 +78,67 @@ router.get('/utilisateur/:id', (req, res) => {
     });
 });
 
-router.put('/:id', (req, res) => {
+router.put('/:id', verifyToken, (req, res) => {
     const vehiculeId = req.params.id;
+    const userId = req.user.id;
     const { marque, modele, motorisation, consommation } = req.body;
 
     if (!marque || !modele || !motorisation) {
         return res.status(400).json({ error: 'Veuillez remplir tous les champs obligatoires du véhicule.' });
     }
 
-    const query = 'UPDATE vehicules SET marque = ?, modele = ?, motorisation = ?, consommation = ? WHERE id_vehicules = ?';
-    db.query(query, [marque, modele, motorisation, consommation || null, vehiculeId], (err, result) => {
-        if (err) {
-            console.error(err);
+    db.query('SELECT utilisateur_id FROM vehicules WHERE id_vehicules = ?', [vehiculeId], (errSel, rows) => {
+        if (errSel) {
+            console.error(errSel);
             return res.status(500).json({ error: 'Erreur lors de la modification du véhicule.' });
         }
-        if (result.affectedRows === 0) {
+        if (!rows || rows.length === 0) {
             return res.status(404).json({ error: 'Véhicule non trouvé.' });
         }
-        res.status(200).json({ message: 'Véhicule modifié avec succès !' });
+        if (Number(rows[0].utilisateur_id) !== userId) {
+            return res.status(403).json({ error: 'Action non autorisée.' });
+        }
+
+        const query = 'UPDATE vehicules SET marque = ?, modele = ?, motorisation = ?, consommation = ? WHERE id_vehicules = ?';
+        db.query(query, [marque, modele, motorisation, consommation || null, vehiculeId], (err) => {
+            if (err) {
+                console.error(err);
+                return res.status(500).json({ error: 'Erreur lors de la modification du véhicule.' });
+            }
+            res.status(200).json({ message: 'Véhicule modifié avec succès !' });
+        });
     });
 });
 
-router.delete('/:id', (req, res) => {
+router.delete('/:id', verifyToken, (req, res) => {
     const vehiculeId = req.params.id;
+    const userId = req.user.id;
 
-    const query = 'DELETE FROM vehicules WHERE id_vehicules = ?';
-    db.query(query, [vehiculeId], (err, result) => {
-        if (err) {
-            console.error(err);
-            if (err.code === 'ER_ROW_IS_REFERENCED_2') {
-                return res.status(409).json({
-                    error: 'Ce véhicule est lié à un trajet existant et ne peut pas être supprimé.',
-                });
-            }
+    db.query('SELECT utilisateur_id FROM vehicules WHERE id_vehicules = ?', [vehiculeId], (errSel, rows) => {
+        if (errSel) {
+            console.error(errSel);
             return res.status(500).json({ error: 'Erreur lors de la suppression du véhicule.' });
         }
-        if (result.affectedRows === 0) {
+        if (!rows || rows.length === 0) {
             return res.status(404).json({ error: 'Véhicule non trouvé.' });
         }
-        res.status(200).json({ message: 'Véhicule supprimé avec succès !' });
+        if (Number(rows[0].utilisateur_id) !== userId) {
+            return res.status(403).json({ error: 'Action non autorisée.' });
+        }
+
+        const query = 'DELETE FROM vehicules WHERE id_vehicules = ?';
+        db.query(query, [vehiculeId], (err) => {
+            if (err) {
+                console.error(err);
+                if (err.code === 'ER_ROW_IS_REFERENCED_2') {
+                    return res.status(409).json({
+                        error: 'Ce véhicule est lié à un trajet existant et ne peut pas être supprimé.',
+                    });
+                }
+                return res.status(500).json({ error: 'Erreur lors de la suppression du véhicule.' });
+            }
+            res.status(200).json({ message: 'Véhicule supprimé avec succès !' });
+        });
     });
 });
 
