@@ -10,6 +10,9 @@ jobs:
   build-android:
     name: Build APK Android via EAS
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
 
     steps:
       - name: Récupérer le code du dépôt
