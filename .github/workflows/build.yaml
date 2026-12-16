@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: frontend
+        working-directory: vanngo-frontend
 
     steps:
       - name: Récupérer le code du dépôt
